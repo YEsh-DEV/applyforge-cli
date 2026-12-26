@@ -23,6 +23,7 @@ dependencies = [
     "pywebview==5.3.2",
     "pystray==0.19.5",
     "Pillow==12.1.1",
+    "mcp>=2.0.0",
 ]
 
 [project.optional-dependencies]
@@ -37,7 +38,14 @@ dev = [
     "pyinstaller>=6.0",
 ]
 
+[project.scripts]
+autoapply = "cli:main"
+autoapply-mcp = "mcp_server:main"
+
 # ─── Setuptools ──────────────────────────────────────────────────────────
+
+[tool.setuptools]
+py-modules = ["cli", "mcp_server"]
 
 [tool.setuptools.packages.find]
 include = ["bot*", "config*", "core*", "db*", "routes*", "shell*"]
