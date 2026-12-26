@@ -1,0 +1,48 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{palatino}
+\usepackage[margin=0.95in]{geometry}
+\usepackage{hyperref}
+\usepackage{parskip}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{10pt}
+
+\begin{document}
+
+% Header
+\begin{center}
+    {\LARGE\bfseries\scshape \VAR{name}}\\[6pt]
+    {\small
+    \VAR{email}
+    \BLOCK{if phone} \quad \VAR{phone}\BLOCK{endif}
+    \BLOCK{if location} \quad \VAR{location}\BLOCK{endif}
+    \BLOCK{if linkedin_url} \quad \href{\VAR{linkedin_url}}{\VAR{linkedin_url}}\BLOCK{endif}
+    }
+\end{center}
+\vspace{4pt}
+\hrule
+\vspace{16pt}
+
+\VAR{date}
+
+\BLOCK{if company or job_title}
+\BLOCK{if recipient_name}\VAR{recipient_name}\\\BLOCK{endif}
+\BLOCK{if company}\textbf{\VAR{company}}\\\BLOCK{endif}
+\BLOCK{if job_title}\textit{Application for \VAR{job_title}}\BLOCK{endif}
+\BLOCK{endif}
+
+Dear \VAR{recipient_name | default("Hiring Manager")},
+
+\BLOCK{for para in paragraphs}
+\VAR{para}
+
+\BLOCK{endfor}
+\VAR{closing | default("Sincerely,")}
+
+\vspace{18pt}
+\textbf{\VAR{name}}
+
+\end{document}
