@@ -10,6 +10,7 @@ Falls back to static templates when no API key is configured.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -17,22 +18,33 @@ from pathlib import Path
 import requests
 
 logger = logging.getLogger(__name__)
+_last_llm_meta = threading.local()
 
 # Default models per provider
 DEFAULT_MODELS = {
+    "nvidia": "meta/llama-3.3-70b-instruct",
     "anthropic": "claude-sonnet-4-20250514",
     "openai": "gpt-4o",
-    "google": "gemini-2.0-flash",
+    "google": "gemini-3.5-flash-lite",
     "deepseek": "deepseek-chat",
 }
 
+GOOGLE_FALLBACK_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-flash-latest",
+)
+
 # API endpoints per provider
 API_ENDPOINTS = {
+    "nvidia": "https://integrate.api.nvidia.com/v1/chat/completions",
     "anthropic": "https://api.anthropic.com/v1/messages",
     "openai": "https://api.openai.com/v1/chat/completions",
     "google": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
     "deepseek": "https://api.deepseek.com/v1/chat/completions",
 }
+
+SUPPORTED_PROVIDERS = tuple(API_ENDPOINTS.keys())
 
 RESUME_PROMPT = """
 You are an expert resume writer. Create a tailored, ATS-optimised resume for this specific job.
@@ -174,18 +186,64 @@ Bio / tone preference: {bio}
 """
 
 
-def check_ai_available(llm_config) -> bool:
-    """Check if an LLM provider is configured with an API key.
+def _resolve_provider_key(llm_config, provider: str) -> str:
+    """Resolve API key for *provider* from LLMConfig or environment."""
+    from config.settings import resolve_env_api_key
 
-    Args:
-        llm_config: LLMConfig with provider and api_key fields.
+    if hasattr(llm_config, "get_key_for"):
+        return str(llm_config.get_key_for(provider) or "")
+    primary_prov = getattr(llm_config, "provider", "") or ""
+    primary_key = getattr(llm_config, "api_key", "") or ""
+    if provider == primary_prov and primary_key:
+        return str(primary_key)
+    provider_keys = getattr(llm_config, "provider_keys", {}) or {}
+    if provider_keys.get(provider):
+        return str(provider_keys[provider])
+    return resolve_env_api_key(provider)
 
-    Returns:
-        True if provider and api_key are set, False otherwise.
+
+def _resolve_provider_model(llm_config, provider: str) -> str:
+    """Resolve model identifier for *provider*."""
+    if hasattr(llm_config, "get_model_for"):
+        custom = str(llm_config.get_model_for(provider) or "")
+    elif provider == getattr(llm_config, "provider", ""):
+        custom = str(getattr(llm_config, "model", "") or "")
+    else:
+        custom = str((getattr(llm_config, "provider_models", {}) or {}).get(provider, ""))
+    return custom or DEFAULT_MODELS.get(provider, "")
+
+
+def resolve_llm_candidates(llm_config) -> list[tuple[str, str, str]]:
+    """Build ordered, deduplicated list of (provider, api_key, model) candidates.
+
+    Includes primary provider followed by configured ``fallback_providers``.
     """
     if not llm_config:
-        return False
-    return bool(llm_config.provider and llm_config.api_key)
+        return []
+
+    ordered_providers: list[str] = []
+    primary = getattr(llm_config, "provider", "") or ""
+    if primary:
+        ordered_providers.append(primary)
+    for fb in getattr(llm_config, "fallback_providers", []) or []:
+        if fb and fb not in ordered_providers:
+            ordered_providers.append(fb)
+
+    candidates: list[tuple[str, str, str]] = []
+    for prov in ordered_providers:
+        if prov not in API_ENDPOINTS:
+            continue
+        key = _resolve_provider_key(llm_config, prov)
+        if not key:
+            continue
+        model = _resolve_provider_model(llm_config, prov)
+        candidates.append((prov, key, model))
+    return candidates
+
+
+def check_ai_available(llm_config) -> bool:
+    """Check if at least one LLM provider is configured with an API key."""
+    return bool(resolve_llm_candidates(llm_config))
 
 
 def validate_api_key(provider: str, api_key: str, model: str | None = None) -> bool:
@@ -245,11 +303,11 @@ def _call_llm(
             return _call_anthropic(api_key, model, prompt, timeout)
         elif provider == "google":
             return _call_google(api_key, model, prompt, timeout)
-        elif provider in ("openai", "deepseek"):
+        elif provider in ("openai", "deepseek", "nvidia"):
             return _call_openai_compatible(provider, api_key, model, prompt, timeout)
         raise RuntimeError(f"Unsupported LLM provider: {provider}")
 
-    if provider not in ("anthropic", "google", "openai", "deepseek"):
+    if provider not in SUPPORTED_PROVIDERS:
         raise RuntimeError(f"Unsupported LLM provider: {provider}")
 
     last_error: Exception | None = None
@@ -336,7 +394,7 @@ def _call_google(api_key: str, model: str, prompt: str, timeout: int) -> str:
         headers={"Content-Type": "application/json"},
         json={
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"maxOutputTokens": 4096},
+            "generationConfig": {"maxOutputTokens": 8192},
         },
         timeout=timeout,
     )
@@ -359,30 +417,72 @@ def _raise_api_error(provider: str, resp: requests.Response) -> None:
     raise RuntimeError(f"{provider} API error ({resp.status_code}): {msg}")
 
 
+def invoke_llm_with_meta(
+    prompt: str, llm_config, timeout_seconds: int = 120
+) -> tuple[str, str, str]:
+    """Generate text using primary provider with automatic fallback chain.
+
+    Returns:
+        Tuple of (generated_text, used_provider, used_model).
+
+    Raises:
+        RuntimeError: If no AI provider is configured or all candidates fail.
+    """
+    candidates = resolve_llm_candidates(llm_config)
+    if not candidates:
+        raise RuntimeError(
+            "No AI provider configured. Add an API key in Settings → AI Provider "
+            "or set NVIDIA_API_KEY / GEMINI_API_KEY."
+        )
+
+    errors: list[str] = []
+    for idx, (provider, api_key, model) in enumerate(candidates):
+        models_to_try = [model]
+        if provider == "google":
+            for fb_model in GOOGLE_FALLBACK_MODELS:
+                if fb_model not in models_to_try:
+                    models_to_try.append(fb_model)
+
+        for m_idx, candidate_model in enumerate(models_to_try):
+            try:
+                text = _call_llm(provider, api_key, candidate_model, prompt, timeout_seconds)
+                if idx > 0 or m_idx > 0:
+                    logger.info("Fallback provider %s (%s) succeeded", provider, candidate_model)
+                return text, provider, candidate_model
+            except Exception as exc:
+                err_str = str(exc)
+                logger.warning(
+                    "LLM provider %s (%s) failed: %s", provider, candidate_model, exc
+                )
+                errors.append(f"{provider}({candidate_model}): {exc}")
+                # Only try sibling Google models on model-retired/404 or transient 503
+                if provider == "google" and any(code in err_str for code in ("(404)", "(503)")):
+                    continue
+                break
+
+    raise RuntimeError(
+        "All configured LLM providers failed: " + "; ".join(errors)
+    )
+
+
 def invoke_llm(prompt: str, llm_config, timeout_seconds: int = 120) -> str:
-    """Generate text using the configured LLM provider.
+    """Generate text using the configured LLM provider (with fallback).
 
     Args:
         prompt: Full prompt text.
-        llm_config: LLMConfig with provider, api_key, model fields.
+        llm_config: LLMConfig with provider, api_key, model, and optional fallback_providers.
         timeout_seconds: Maximum wait time (default 120s).
 
     Returns:
         Generated text content.
 
     Raises:
-        RuntimeError: If no API key is configured or the API call fails.
+        RuntimeError: If no API key is configured or all configured providers fail.
     """
-    if not llm_config or not llm_config.api_key:
-        raise RuntimeError(
-            "No AI provider configured. Add an API key in Settings → AI Provider."
-        )
-
-    provider = llm_config.provider
-    api_key = llm_config.api_key
-    model = llm_config.model or DEFAULT_MODELS.get(provider, "")
-
-    return _call_llm(provider, api_key, model, prompt, timeout_seconds)
+    text, used_provider, used_model = invoke_llm_with_meta(prompt, llm_config, timeout_seconds)
+    _last_llm_meta.provider = used_provider
+    _last_llm_meta.model = used_model
+    return text
 
 
 def read_all_experience_files(experience_dir: Path) -> str:
@@ -420,12 +520,13 @@ def generate_documents(
     output_dir_cover_letters: Path,
     llm_config=None,
     skip_cover_letter: bool = False,
+    latex_template: str = "classic",
 ) -> tuple[Path, Path | None, dict]:
     """Generate tailored resume and cover letter for a job application.
 
-    Reads experience files, calls the configured LLM for resume (and
-    optionally cover letter), saves outputs to disk, and returns paths
-    plus version metadata.
+    Reads experience files, calls the configured LLM (with fallback) for
+    resume (and optionally cover letter), renders LaTeX (.tex) + PDF outputs,
+    and returns paths plus version metadata.
 
     Args:
         job: Object with ``.id`` (str), ``.raw.company`` (str),
@@ -433,19 +534,26 @@ def generate_documents(
         profile: UserProfile with full_name, email, phone, location,
                  linkedin_url, portfolio_url, bio.
         experience_dir: Path to experience .txt files.
-        output_dir_resumes: Where to save resume .md and .pdf files.
-        output_dir_cover_letters: Where to save cover letter .txt files.
-        llm_config: LLMConfig with provider, api_key, model.
+        output_dir_resumes: Where to save resume .md, .tex, and .pdf files.
+        output_dir_cover_letters: Where to save cover letter .txt, .tex, and .pdf files.
+        llm_config: LLMConfig with provider, api_key, model, fallback_providers.
         skip_cover_letter: If True, skip cover letter generation.
+        latex_template: Built-in LaTeX template name ("classic" | "modern" | "academic" | "minimal").
 
     Returns:
         Tuple of (resume_pdf_path, cover_letter_txt_path | None, version_meta).
-        version_meta contains resume_md_path, resume_pdf_path, llm_provider,
-        and llm_model for resume version recording (FR-118).
 
     Raises:
-        RuntimeError: If LLM invocation fails.
+        RuntimeError: If LLM invocation fails across all configured providers.
     """
+    from core.latex_compiler import (
+        build_cover_letter_context,
+        compile_latex,
+        markdown_to_resume_context,
+        render_cover_letter_fallback_pdf,
+        render_cover_letter_template,
+        render_template,
+    )
     from core.resume_renderer import render_resume_to_pdf
 
     experience_content = read_all_experience_files(experience_dir)
@@ -458,43 +566,104 @@ def generate_documents(
     output_dir_resumes.mkdir(parents=True, exist_ok=True)
     output_dir_cover_letters.mkdir(parents=True, exist_ok=True)
 
-    # Capture LLM provider/model for version tracking (FR-118)
-    llm_provider = getattr(llm_config, "provider", None) if llm_config else None
-    llm_model = getattr(llm_config, "model", None) if llm_config else None
+    # Clear thread-local metadata so mocked invoke_llm falls back to config
+    _last_llm_meta.provider = None
+    _last_llm_meta.model = None
 
-    # Generate resume via LLM
-    resume_md_text = invoke_llm(RESUME_PROMPT.format(
-        experience_files_content=experience_content,
-        job_description=job.raw.description,
-        full_name=profile.full_name,
-        email=profile.email,
-        phone=profile.phone_full,
-        location=profile.location,
-        linkedin_url=profile.linkedin_url or "N/A",
-        portfolio_url=profile.portfolio_url or "N/A",
-    ), llm_config)
-
-    # Save resume Markdown + PDF
-    resume_md_path = output_dir_resumes / f"{base_name}.md"
-    resume_pdf_path = output_dir_resumes / f"{base_name}.pdf"
-    resume_md_path.write_text(resume_md_text, encoding="utf-8")
-    render_resume_to_pdf(resume_md_text, resume_pdf_path)
-
-    # Generate and save cover letter (unless disabled)
-    cl_path = None
-    if not skip_cover_letter:
-        cover_letter_text = invoke_llm(COVER_LETTER_PROMPT.format(
+    # Generate resume via LLM (with provider fallback)
+    resume_md_text = invoke_llm(
+        RESUME_PROMPT.format(
             experience_files_content=experience_content,
             job_description=job.raw.description,
             full_name=profile.full_name,
-            bio=profile.bio,
-        ), llm_config)
+            email=profile.email,
+            phone=profile.phone_full,
+            location=profile.location,
+            linkedin_url=profile.linkedin_url or "N/A",
+            portfolio_url=profile.portfolio_url or "N/A",
+        ),
+        llm_config,
+    )
+    llm_provider = getattr(_last_llm_meta, "provider", None) or (
+        getattr(llm_config, "provider", None) if llm_config else None
+    )
+    llm_model = getattr(_last_llm_meta, "model", None) or (
+        getattr(llm_config, "model", None) if llm_config else None
+    )
+
+    # Save resume Markdown + LaTeX (.tex) + PDF
+    resume_md_path = output_dir_resumes / f"{base_name}.md"
+    resume_tex_path = output_dir_resumes / f"{base_name}.tex"
+    resume_pdf_path = output_dir_resumes / f"{base_name}.pdf"
+    resume_md_path.write_text(resume_md_text, encoding="utf-8")
+
+    latex_compiled = False
+    try:
+        resume_ctx = markdown_to_resume_context(resume_md_text, profile)
+        resume_tex = render_template(latex_template, resume_ctx)
+        resume_tex_path.write_text(resume_tex, encoding="utf-8")
+        pdf_bytes = compile_latex(resume_tex)
+        if pdf_bytes:
+            resume_pdf_path.write_bytes(pdf_bytes)
+            latex_compiled = True
+    except Exception as exc:
+        logger.warning("LaTeX resume rendering/compilation fallback to ReportLab: %s", exc)
+
+    if not latex_compiled:
+        render_resume_to_pdf(resume_md_text, resume_pdf_path)
+
+    # Generate and save cover letter (.txt, .tex, and .pdf) unless disabled
+    cl_path = None
+    cl_tex_path = None
+    cl_pdf_path = None
+    if not skip_cover_letter:
+        cover_letter_text = invoke_llm(
+            COVER_LETTER_PROMPT.format(
+                experience_files_content=experience_content,
+                job_description=job.raw.description,
+                full_name=profile.full_name,
+                bio=profile.bio,
+            ),
+            llm_config,
+        )
         cl_path = output_dir_cover_letters / f"{base_name}.txt"
         cl_path.write_text(cover_letter_text, encoding="utf-8")
 
+        cl_tex_path = output_dir_cover_letters / f"{base_name}.tex"
+        cl_pdf_path = output_dir_cover_letters / f"{base_name}.pdf"
+        job_title = getattr(job.raw, "title", "") or ""
+        cl_ctx = build_cover_letter_context(
+            cover_letter_text,
+            profile,
+            job_title=job_title,
+            company=job.raw.company,
+        )
+        cl_compiled = False
+        try:
+            cl_tex = render_cover_letter_template(latex_template, cl_ctx)
+            cl_tex_path.write_text(cl_tex, encoding="utf-8")
+            cl_pdf_bytes = compile_latex(cl_tex)
+            if cl_pdf_bytes:
+                cl_pdf_path.write_bytes(cl_pdf_bytes)
+                cl_compiled = True
+        except Exception as exc:
+            logger.warning("LaTeX cover letter compilation fallback to ReportLab: %s", exc)
+
+        if not cl_compiled:
+            render_cover_letter_fallback_pdf(
+                cover_letter_text,
+                cl_pdf_path,
+                profile=profile,
+                job_title=job_title,
+                company=job.raw.company,
+            )
+
     version_meta = {
         "resume_md_path": str(resume_md_path),
+        "resume_tex_path": str(resume_tex_path),
         "resume_pdf_path": str(resume_pdf_path),
+        "cover_letter_tex_path": str(cl_tex_path) if cl_tex_path else None,
+        "cover_letter_pdf_path": str(cl_pdf_path) if cl_pdf_path else None,
         "llm_provider": llm_provider,
         "llm_model": llm_model,
     }
