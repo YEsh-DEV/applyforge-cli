@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "autoapply-copilot": {
+      "command": "/home/yesh/Projects/JobApplying tool/.venv/bin/autoapply-mcp",
+      "args": []
+    }
+  }
+}
