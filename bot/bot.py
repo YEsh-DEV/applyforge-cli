@@ -17,12 +17,18 @@ from bot.apply.ashby import AshbyApplier
 from bot.apply.base import ApplyResult, BaseApplier
 from bot.apply.greenhouse import GreenhouseApplier
 from bot.apply.indeed import IndeedApplier
+from bot.apply.internshala import InternshalaApplier
 from bot.apply.lever import LeverApplier
 from bot.apply.linkedin import LinkedInApplier
+from bot.apply.naukri import NaukriApplier
 from bot.apply.workday import WorkdayApplier
 from bot.browser import BrowserManager
+from bot.search.base import BaseSearcher
 from bot.search.indeed import IndeedSearcher
+from bot.search.internshala import InternshalaSearcher
 from bot.search.linkedin import LinkedInSearcher
+from bot.search.naukri import NaukriSearcher
+from bot.search.web_ats import WebATSSearcher
 from core.filter import ScoredJob, detect_ats, score_job
 
 if TYPE_CHECKING:
@@ -32,14 +38,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SEARCHERS = {
+SEARCHERS: dict[str, type[BaseSearcher]] = {
     "linkedin": LinkedInSearcher,
     "indeed": IndeedSearcher,
+    "naukri": NaukriSearcher,
+    "internshala": InternshalaSearcher,
+    "web_ats": WebATSSearcher,
 }
 
 APPLIERS: dict[str, type[BaseApplier]] = {
     "linkedin": LinkedInApplier,
     "indeed": IndeedApplier,
+    "naukri": NaukriApplier,
+    "internshala": InternshalaApplier,
     "greenhouse": GreenhouseApplier,
     "lever": LeverApplier,
     "workday": WorkdayApplier,
@@ -407,6 +418,7 @@ def _generate_docs(scored: ScoredJob, config, profile_dir: Path, db=None):
             output_dir_cover_letters=profile_dir / "cover_letters",
             llm_config=config.llm,
             skip_cover_letter=skip_cover_letter,
+            latex_template=config.latex.template,
         )
         if cl_path and cl_path.exists():
             cover_letter_text = cl_path.read_text(encoding="utf-8")
