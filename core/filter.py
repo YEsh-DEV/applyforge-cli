@@ -41,6 +41,8 @@ ATS_FINGERPRINTS = {
     "linkedin.com/jobs": "linkedin",
     "linkedin.com": "linkedin",
     "indeed.com": "indeed",
+    "naukri.com": "naukri",
+    "internshala.com": "internshala",
 }
 
 
