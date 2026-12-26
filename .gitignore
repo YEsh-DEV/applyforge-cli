@@ -39,6 +39,8 @@ profile/cover_letters/
 .coverage
 htmlcov/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 cov_*.txt
 test_*.txt
 *_results.txt
