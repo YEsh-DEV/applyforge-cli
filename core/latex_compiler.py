@@ -114,6 +114,19 @@ def find_pdflatex(bundled_dir: Path | None = None) -> str | None:
     return None
 
 
+def find_latex_compiler(bundled_dir: Path | None = None) -> str | None:
+    """Find a LaTeX compiler binary (pdflatex, tectonic, xelatex, or lualatex)."""
+    pdflatex = find_pdflatex(bundled_dir=bundled_dir)
+    if pdflatex:
+        return pdflatex
+    for alt in ("tectonic", "xelatex", "lualatex"):
+        found = shutil.which(alt)
+        if found:
+            logger.info("Found alternative LaTeX compiler %s: %s", alt, found)
+            return found
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Template rendering
 # ---------------------------------------------------------------------------
@@ -226,10 +239,10 @@ def compile_latex(
             return cached
 
     if pdflatex_path is None:
-        pdflatex_path = find_pdflatex()
+        pdflatex_path = find_latex_compiler()
 
     if pdflatex_path is None:
-        logger.warning("Cannot compile LaTeX: pdflatex not found")
+        logger.warning("Cannot compile LaTeX: pdflatex/tectonic not found")
         return None
 
     with tempfile.TemporaryDirectory(prefix="autoapply_latex_") as tmpdir:
@@ -276,7 +289,24 @@ def compile_latex(
 def _run_pdflatex(
     pdflatex_path: str, tmpdir: str, pdf_path: Path, timeout: int,
 ) -> bytes | None:
-    """Run pdflatex twice and return PDF bytes or None."""
+    """Run pdflatex (twice) or tectonic/xelatex/lualatex and return PDF bytes."""
+    compiler_name = Path(pdflatex_path).name.lower()
+    if compiler_name.startswith("tectonic"):
+        result = subprocess.run(
+            [pdflatex_path, "-X", "compile", "resume.tex", "--outdir", tmpdir],
+            cwd=tmpdir,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if result.returncode != 0:
+            logger.error(
+                "tectonic compilation failed:\n%s",
+                (result.stderr or result.stdout or "no output")[-2000:],
+            )
+            return None
+        return pdf_path.read_bytes() if pdf_path.exists() else None
+
     for run in range(2):
         result = subprocess.run(
             [pdflatex_path, "-interaction=nonstopmode", "-halt-on-error", "resume.tex"],
@@ -436,3 +466,321 @@ def compile_resume(
         return None
 
     return compile_latex(tex_content, pdflatex_path=pdflatex_path)
+
+
+# ---------------------------------------------------------------------------
+# Cover letter LaTeX rendering & compilation
+# ---------------------------------------------------------------------------
+
+COVER_LETTER_TEMPLATES = AVAILABLE_TEMPLATES
+
+
+def render_cover_letter_template(template_name: str, context: dict) -> str:
+    """Render a LaTeX cover letter template (cover_letter_{template}.tex.j2)."""
+    if template_name not in COVER_LETTER_TEMPLATES:
+        raise ValueError(
+            f"Unknown cover letter template '{template_name}'. "
+            f"Available: {', '.join(COVER_LETTER_TEMPLATES)}"
+        )
+    env = _get_jinja_env()
+    env.filters["escape_latex"] = escape_latex
+    template = env.get_template(f"cover_letter_{template_name}.tex.j2")
+    safe_context = _escape_context_dict(context)
+    return template.render(**safe_context)
+
+
+def compile_cover_letter(
+    template_name: str,
+    context: dict,
+    pdflatex_path: str | None = None,
+) -> bytes | None:
+    """Render a LaTeX cover letter template and compile it to PDF."""
+    try:
+        tex_content = render_cover_letter_template(template_name, context)
+    except (ValueError, jinja2.TemplateNotFound) as e:
+        logger.error("Cover letter template rendering failed: %s", e)
+        return None
+    return compile_latex(tex_content, pdflatex_path=pdflatex_path)
+
+
+def build_cover_letter_context(
+    cover_letter_text: str,
+    profile,
+    job_title: str = "",
+    company: str = "",
+    recipient_name: str = "Hiring Manager",
+) -> dict:
+    """Build structured LaTeX template context for a cover letter."""
+    from datetime import datetime
+
+    raw = (cover_letter_text or "").strip()
+    raw_paras = [p.strip() for p in re.split(r"\n\s*\n", raw) if p.strip()]
+
+    # Strip redundant greeting/sign-off if caller passed a full letter
+    if raw_paras and raw_paras[0].lower().startswith("dear "):
+        raw_paras = raw_paras[1:]
+    signoffs = {"sincerely", "best regards", "regards", "warm regards", "yours sincerely"}
+    profile_name_l = (getattr(profile, "full_name", "") or "").lower().strip()
+    if raw_paras:
+        last_lines = [ln.strip() for ln in raw_paras[-1].splitlines() if ln.strip()]
+        if last_lines and last_lines[0].lower().rstrip(",") in signoffs:
+            if len(last_lines) == 1 or (len(last_lines) == 2 and last_lines[1].lower() == profile_name_l):
+                raw_paras = raw_paras[:-1]
+    if raw_paras and profile_name_l and raw_paras[-1].lower() == profile_name_l:
+        raw_paras = raw_paras[:-1]
+    if raw_paras and raw_paras[-1].lower().rstrip(",") in signoffs:
+        raw_paras = raw_paras[:-1]
+
+    phone = ""
+    if profile is not None:
+        phone = getattr(profile, "phone_full", "") or getattr(profile, "phone", "") or ""
+
+    return {
+        "name": getattr(profile, "full_name", "") or getattr(profile, "name", "") or "",
+        "email": getattr(profile, "email", "") or "",
+        "phone": phone,
+        "location": getattr(profile, "location", "") or "",
+        "linkedin_url": getattr(profile, "linkedin_url", "") or "",
+        "date": datetime.now().strftime("%B %d, %Y"),
+        "recipient_name": recipient_name,
+        "company": company,
+        "job_title": job_title,
+        "paragraphs": raw_paras or [raw] if raw else [],
+        "closing": "Sincerely,",
+    }
+
+
+def render_cover_letter_fallback_pdf(
+    cover_letter_text: str,
+    pdf_path: Path,
+    profile=None,
+    job_title: str = "",
+    company: str = "",
+) -> None:
+    """Render a clean PDF cover letter via ReportLab when LaTeX is unavailable."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.units import inch
+    from reportlab.pdfgen.canvas import Canvas
+
+    ctx = build_cover_letter_context(
+        cover_letter_text, profile, job_title=job_title, company=company
+    )
+    width, height = letter
+    margin = 0.85 * inch
+    usable_w = width - 2 * margin
+    c = Canvas(str(pdf_path), pagesize=letter)
+    y = height - margin
+
+    def draw_line(text: str, font: str = "Helvetica", size: float = 10.0, gap: int = 14) -> None:
+        nonlocal y
+        if y < margin + gap:
+            c.showPage()
+            y = height - margin
+        c.setFont(font, size)
+        c.drawString(margin, y, text)
+        y -= gap
+
+    def draw_wrapped(text: str, font: str = "Helvetica", size: float = 10.5, lh: int = 15) -> None:
+        nonlocal y
+        c.setFont(font, size)
+        words = text.split()
+        cur = ""
+        for word in words:
+            candidate = f"{cur} {word}".strip() if cur else word
+            if c.stringWidth(candidate, font, size) <= usable_w:
+                cur = candidate
+            else:
+                draw_line(cur, font=font, size=size, gap=lh)
+                cur = word
+        if cur:
+            draw_line(cur, font=font, size=size, gap=lh)
+
+    if ctx["name"]:
+        draw_line(ctx["name"], font="Helvetica-Bold", size=16, gap=18)
+    contact = " | ".join(p for p in (ctx["email"], ctx["phone"], ctx["location"]) if p)
+    if contact:
+        draw_line(contact, size=9, gap=18)
+    draw_line(ctx["date"], size=10, gap=16)
+    if ctx["company"]:
+        draw_line(ctx["company"], font="Helvetica-Bold", size=10, gap=14)
+    if ctx["job_title"]:
+        draw_line(f"Re: {ctx['job_title']}", font="Helvetica-Oblique", size=10, gap=18)
+
+    draw_line(f"Dear {ctx['recipient_name']},", size=10.5, gap=18)
+    for para in ctx["paragraphs"]:
+        draw_wrapped(para)
+        y -= 8
+    draw_line(ctx["closing"], size=10.5, gap=24)
+    if ctx["name"]:
+        draw_line(ctx["name"], font="Helvetica-Bold", size=10.5, gap=14)
+    c.save()
+
+
+def markdown_to_resume_context(md_text: str, profile) -> dict:
+    """Convert an LLM-generated Markdown resume into structured LaTeX context."""
+    from core.resume_parser import _map_category, _split_sections
+
+    phone = ""
+    if profile is not None:
+        phone = getattr(profile, "phone_full", "") or getattr(profile, "phone", "") or ""
+
+    context: dict = {
+        "name": getattr(profile, "full_name", "") or "",
+        "email": getattr(profile, "email", "") or "",
+        "phone": phone,
+        "location": getattr(profile, "location", "") or "",
+        "linkedin_url": getattr(profile, "linkedin_url", "") or "",
+        "summary": "",
+        "experience": [],
+        "education": [],
+        "skills": [],
+        "projects": [],
+        "certifications": [],
+    }
+
+    for heading, content in _split_sections(md_text or ""):
+        cat = _map_category(heading)
+        if cat == "summary":
+            cleaned = re.sub(r"^\s*[-*]\s+", "", content, flags=re.MULTILINE)
+            context["summary"] = " ".join(cleaned.split())
+        elif cat in ("skill", "skills"):
+            for raw_line in content.splitlines():
+                line = raw_line.strip().lstrip("-* ").strip()
+                if not line:
+                    continue
+                bold_match = re.match(r"^\*\*(.+?)\*\*\s*:\s*(.+)$", line)
+                if bold_match:
+                    context["skills"].append({
+                        "category": bold_match.group(1).strip(),
+                        "entries": bold_match.group(2).strip(),
+                    })
+                elif ":" in line:
+                    cat_name, items = line.split(":", 1)
+                    context["skills"].append({
+                        "category": cat_name.strip("* ").strip(),
+                        "entries": items.strip(),
+                    })
+                else:
+                    context["skills"].append({
+                        "category": "Technical Skills",
+                        "entries": line,
+                    })
+        elif cat == "education":
+            lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+            i = 0
+            while i < len(lines):
+                ln = lines[i]
+                if ln.startswith("### "):
+                    header = ln[4:].strip()
+                    inst, loc = (
+                        [p.strip() for p in header.split("|", 1)]
+                        if "|" in header
+                        else (header, "")
+                    )
+                    degree, dates = "", ""
+                    if i + 1 < len(lines) and not lines[i + 1].startswith("### "):
+                        nxt = lines[i + 1].lstrip("-* ").strip()
+                        if "|" in nxt:
+                            degree, dates = [p.strip() for p in nxt.split("|", 1)]
+                        else:
+                            degree = nxt
+                        i += 1
+                    context["education"].append({
+                        "institution": inst,
+                        "location": loc,
+                        "degree": degree,
+                        "dates": dates,
+                    })
+                else:
+                    cleaned = ln.lstrip("-* ").strip()
+                    if "—" in cleaned:
+                        deg, rest = [p.strip() for p in cleaned.split("—", 1)]
+                        dates = ""
+                        m = re.search(r"\(([^)]+)\)\s*$", rest)
+                        if m:
+                            dates = m.group(1).strip()
+                            rest = rest[: m.start()].strip()
+                        context["education"].append({
+                            "institution": rest,
+                            "location": "",
+                            "degree": deg,
+                            "dates": dates,
+                        })
+                    else:
+                        context["education"].append({
+                            "institution": cleaned,
+                            "location": "",
+                            "degree": "",
+                            "dates": "",
+                        })
+                i += 1
+        elif cat == "experience":
+            blocks = re.split(r"^###\s+", content, flags=re.MULTILINE)
+            for block in blocks:
+                block = block.strip()
+                if not block:
+                    continue
+                lines = [ln.rstrip() for ln in block.splitlines() if ln.strip()]
+                header = lines[0].strip()
+                company, location, title, dates = "", "", "", ""
+                bullets: list[str] = []
+                idx = 1
+
+                if "|" in header:
+                    # Format: Company | Location, next line **Title** | Dates
+                    company, location = [p.strip() for p in header.split("|", 1)]
+                    if idx < len(lines) and not lines[idx].lstrip().startswith(("- ", "* ")):
+                        role_line = lines[idx].strip()
+                        idx += 1
+                        if "|" in role_line:
+                            t_part, d_part = [p.strip() for p in role_line.split("|", 1)]
+                            title = t_part.strip("* ").strip()
+                            dates = d_part.strip("* ").strip()
+                        else:
+                            title = role_line.strip("* ").strip()
+                elif "—" in header:
+                    # Format: Title — Company (Dates)
+                    t_part, rest = [p.strip() for p in header.split("—", 1)]
+                    title = t_part.strip("* ")
+                    m = re.search(r"\(([^)]+)\)\s*$", rest)
+                    if m:
+                        dates = m.group(1).strip()
+                        company = rest[: m.start()].strip()
+                    else:
+                        company = rest
+                else:
+                    company = header
+
+                for ln in lines[idx:]:
+                    s = ln.strip()
+                    if s.startswith(("- ", "* ")):
+                        bullets.append(s[2:].strip())
+                context["experience"].append({
+                    "company": company or "Experience",
+                    "location": location,
+                    "roles": [{"title": title, "dates": dates, "bullets": bullets}],
+                })
+        elif cat == "project":
+            blocks = re.split(r"^###\s+", content, flags=re.MULTILINE)
+            for block in blocks:
+                block = block.strip()
+                if not block:
+                    continue
+                lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+                if lines[0].startswith(("-", "*")):
+                    context["projects"].append({
+                        "name": "",
+                        "bullets": [ln.lstrip("-* ").strip() for ln in lines],
+                    })
+                else:
+                    context["projects"].append({
+                        "name": lines[0].strip("* "),
+                        "bullets": [ln.lstrip("-* ").strip() for ln in lines[1:]] or [lines[0]],
+                    })
+        elif cat == "certification":
+            for ln in content.splitlines():
+                s = ln.strip().lstrip("-* ").strip()
+                if s:
+                    context["certifications"].append({"text": s})
+
+    return context
