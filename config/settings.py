@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 from pydantic import BaseModel, model_validator
@@ -21,6 +22,22 @@ _logger = logging.getLogger(__name__)
 _keyring_available: bool | None = None  # lazy-init sentinel
 KEYRING_SERVICE = "autoapply"
 KEYRING_KEY_NAME = "llm_api_key"
+PROVIDER_ENV_VARS: dict[str, tuple[str, ...]] = {
+    "nvidia": ("NVIDIA_API_KEY",),
+    "google": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    "openai": ("OPENAI_API_KEY",),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+    "deepseek": ("DEEPSEEK_API_KEY",),
+}
+
+
+def resolve_env_api_key(provider: str) -> str:
+    """Return an API key from process environment variables for *provider*, if set."""
+    for env_name in PROVIDER_ENV_VARS.get(provider, ()):
+        val = os.environ.get(env_name, "").strip()
+        if val:
+            return val
+    return ""
 
 
 def _check_keyring() -> bool:
@@ -106,6 +123,8 @@ class SearchCriteria(BaseModel):
     keywords_include: list[str] = []
     keywords_exclude: list[str] = []
     experience_levels: list[str] = ["mid", "senior"]
+    ats_boards: list[str] = []  # Public Greenhouse/Lever/Ashby board URLs or slugs
+    max_results_per_search: int = 50
 
 
 class ScheduleConfig(BaseModel):
@@ -116,9 +135,27 @@ class ScheduleConfig(BaseModel):
 
 
 class LLMConfig(BaseModel):
-    provider: str = ""  # "anthropic" | "openai" | "google" | "deepseek"
+    provider: str = ""  # "nvidia" | "google" | "anthropic" | "openai" | "deepseek"
     api_key: str = ""
     model: str = ""  # Empty = use default for provider
+    fallback_providers: list[str] = []  # Ordered fallback provider names
+    provider_keys: dict[str, str] = {}  # Optional per-provider API keys
+    provider_models: dict[str, str] = {}  # Optional per-provider model overrides
+
+    def get_key_for(self, provider: str) -> str:
+        """Resolve API key for *provider* from config or environment."""
+        if provider == self.provider and self.api_key:
+            return self.api_key
+        key = self.provider_keys.get(provider, "")
+        if key:
+            return key
+        return resolve_env_api_key(provider)
+
+    def get_model_for(self, provider: str) -> str:
+        """Resolve model override for *provider*, or empty string for default."""
+        if provider == self.provider and self.model:
+            return self.model
+        return self.provider_models.get(provider, "")
 
 
 class ResumeReuseConfig(BaseModel):
@@ -174,7 +211,7 @@ def load_config() -> AppConfig | None:
         data = json.load(f)
     config = AppConfig(**data)
 
-    # Retrieve API key from keyring if available
+    # Retrieve API keys from keyring if available
     if _check_keyring():
         import keyring
 
@@ -189,17 +226,32 @@ def load_config() -> AppConfig | None:
             _save_config_raw(config, strip_api_key=True)
             _logger.info("Migrated API key from config.json to OS keyring")
 
+        for prov in PROVIDER_ENV_VARS:
+            prov_key = keyring.get_password(KEYRING_SERVICE, f"{KEYRING_KEY_NAME}_{prov}")
+            if prov_key:
+                config.llm.provider_keys[prov] = prov_key
+            elif config.llm.provider_keys.get(prov):
+                keyring.set_password(
+                    KEYRING_SERVICE, f"{KEYRING_KEY_NAME}_{prov}", config.llm.provider_keys[prov]
+                )
+
     return config
 
 
 def save_config(config: AppConfig) -> None:
-    # Store API key in keyring if possible
-    if config.llm.api_key and _check_keyring():
+    # Store API keys in keyring if possible
+    if _check_keyring():
         import keyring
 
-        keyring.set_password(
-            KEYRING_SERVICE, KEYRING_KEY_NAME, config.llm.api_key
-        )
+        if config.llm.api_key:
+            keyring.set_password(
+                KEYRING_SERVICE, KEYRING_KEY_NAME, config.llm.api_key
+            )
+        for prov, key in config.llm.provider_keys.items():
+            if key:
+                keyring.set_password(
+                    KEYRING_SERVICE, f"{KEYRING_KEY_NAME}_{prov}", key
+                )
 
     _save_config_raw(config, strip_api_key=_check_keyring())
 
@@ -211,6 +263,7 @@ def _save_config_raw(config: AppConfig, strip_api_key: bool = False) -> None:
     dump = config.model_dump()
     if strip_api_key:
         dump.get("llm", {})["api_key"] = ""
+        dump.get("llm", {})["provider_keys"] = {}
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(dump, f, indent=2)
 
