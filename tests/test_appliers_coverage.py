@@ -23,6 +23,7 @@ from bot.apply.linkedin import LinkedInApplier
 from bot.apply.workday import WorkdayApplier
 from bot.search.base import RawJob
 from core.filter import ScoredJob
+from core.submission_controller import authorized_submission_context
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -159,7 +160,8 @@ class TestLinkedInUploadResumeException:
         page.query_selector.side_effect = qs
         applier = LinkedInApplier(page)
         job = _make_scored_job("https://www.linkedin.com/jobs/view/123/", "linkedin")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
 
     @patch("bot.apply.base.time.sleep")
@@ -182,7 +184,8 @@ class TestLinkedInUploadResumeException:
         page.query_selector.side_effect = qs
         applier = LinkedInApplier(page)
         job = _make_scored_job("https://www.linkedin.com/jobs/view/123/", "linkedin")
-        result = applier.apply(job, Path("/tmp/r.pdf"), "cover", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, Path("/tmp/r.pdf"), "cover", _make_profile())
         assert result.success is False
         assert result.captcha_detected is True
 
@@ -193,7 +196,8 @@ class TestLinkedInUploadResumeException:
         page.goto.side_effect = Exception("Network error")
         applier = LinkedInApplier(page)
         job = _make_scored_job("https://www.linkedin.com/jobs/view/123/", "linkedin")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert "Network error" in result.error_message
 
@@ -204,7 +208,8 @@ class TestLinkedInUploadResumeException:
         page.query_selector.return_value = None
         applier = LinkedInApplier(page)
         job = _make_scored_job("https://www.linkedin.com/jobs/view/123/", "linkedin")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.manual_required is True
         assert "Easy Apply" in result.error_message
@@ -235,7 +240,8 @@ class TestLinkedInUploadResumeException:
         page.query_selector.side_effect = qs
         applier = LinkedInApplier(page)
         job = _make_scored_job("https://www.linkedin.com/jobs/view/123/", "linkedin")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
 
     @patch("bot.apply.base.time.sleep")
@@ -254,7 +260,8 @@ class TestLinkedInUploadResumeException:
         page.query_selector.side_effect = qs
         applier = LinkedInApplier(page)
         job = _make_scored_job("https://www.linkedin.com/jobs/view/123/", "linkedin")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert "ran out of steps" in result.error_message
 
@@ -333,7 +340,8 @@ class TestLinkedInUploadResumeException:
         page.query_selector.side_effect = qs
         applier = LinkedInApplier(page)
         job = _make_scored_job("https://www.linkedin.com/jobs/view/123/", "linkedin")
-        result = applier.apply(job, Path("/tmp/resume.pdf"), "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, Path("/tmp/resume.pdf"), "", _make_profile())
         assert result.success is True
         fi.set_input_files.assert_called()
 
@@ -365,7 +373,8 @@ class TestLinkedInUploadResumeException:
 
         applier = LinkedInApplier(page)
         job = _make_scored_job("https://www.linkedin.com/jobs/view/123/", "linkedin")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.captcha_detected is True
         assert "application form" in result.error_message
@@ -402,7 +411,8 @@ class TestLinkedInUploadResumeException:
         page.query_selector.side_effect = qs
         applier = LinkedInApplier(page)
         job = _make_scored_job("https://www.linkedin.com/jobs/view/123/", "linkedin")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
         assert next_btn.click.call_count >= 1
 
@@ -428,7 +438,8 @@ class TestIndeedRanOutOfSteps:
         page.query_selector.side_effect = qs
         applier = IndeedApplier(page)
         job = _make_scored_job("https://www.indeed.com/viewjob?jk=abc", "indeed")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert "ran out of steps" in result.error_message
 
@@ -466,7 +477,8 @@ class TestIndeedRanOutOfSteps:
         page.query_selector.return_value = None
         applier = IndeedApplier(page)
         job = _make_scored_job("https://www.indeed.com/viewjob?jk=abc", "indeed")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.manual_required is True
         assert "external ATS" in result.error_message
@@ -495,7 +507,8 @@ class TestIndeedRanOutOfSteps:
         page.query_selector.side_effect = qs
         applier = IndeedApplier(page)
         job = _make_scored_job("https://www.indeed.com/viewjob?jk=abc", "indeed")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
 
     @patch("bot.apply.base.time.sleep")
@@ -505,7 +518,8 @@ class TestIndeedRanOutOfSteps:
         page.goto.side_effect = Exception("DNS error")
         applier = IndeedApplier(page)
         job = _make_scored_job("https://www.indeed.com/viewjob?jk=abc", "indeed")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert "DNS error" in result.error_message
 
@@ -516,7 +530,8 @@ class TestIndeedRanOutOfSteps:
         page.query_selector.return_value = MagicMock()  # everything matches = CAPTCHA
         applier = IndeedApplier(page)
         job = _make_scored_job("https://www.indeed.com/viewjob?jk=abc", "indeed")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.captcha_detected is True
 
@@ -548,7 +563,8 @@ class TestIndeedRanOutOfSteps:
             page.url = "https://external-ats.com/apply"
         apply_btn.click.side_effect = click_redirect
 
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.manual_required is True
         assert "external ATS" in result.error_message
@@ -573,7 +589,8 @@ class TestIndeedRanOutOfSteps:
         page.query_selector.side_effect = qs
         applier = IndeedApplier(page)
         job = _make_scored_job("https://www.indeed.com/viewjob?jk=abc", "indeed")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
         submit_btn.click.assert_called_once()
 
@@ -605,7 +622,8 @@ class TestIndeedRanOutOfSteps:
         page.query_selector.side_effect = qs
         applier = IndeedApplier(page)
         job = _make_scored_job("https://www.indeed.com/viewjob?jk=abc", "indeed")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
         assert continue_btn.click.call_count >= 1
 
@@ -675,7 +693,8 @@ class TestIndeedRanOutOfSteps:
 
         applier = IndeedApplier(page)
         job = _make_scored_job("https://www.indeed.com/viewjob?jk=abc", "indeed")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.captcha_detected is True
         assert "application form" in result.error_message
@@ -703,7 +722,8 @@ class TestIndeedRanOutOfSteps:
         page.query_selector.side_effect = qs
         applier = IndeedApplier(page)
         job = _make_scored_job("https://www.indeed.com/viewjob?jk=abc", "indeed")
-        result = applier.apply(job, Path("/tmp/resume.pdf"), "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, Path("/tmp/resume.pdf"), "", _make_profile())
         assert result.success is True
         fi.set_input_files.assert_called()
 
@@ -806,7 +826,8 @@ class TestGreenhouseFormFieldsBranches:
         page.query_selector.side_effect = qs
         applier = GreenhouseApplier(page)
         job = _make_scored_job("https://boards.greenhouse.io/acme/jobs/123", "greenhouse")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
 
 
@@ -1378,7 +1399,8 @@ class TestAshbyApplyBtnClick:
         page.query_selector.side_effect = qs
         applier = AshbyApplier(page)
         job = _make_scored_job("https://jobs.ashbyhq.com/acme/app/123", "ashby")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
         apply_btn.click.assert_called_once()
 
