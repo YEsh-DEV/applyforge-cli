@@ -28,7 +28,16 @@ from core.package_builder import (
 from core.policy import evaluate_portal_policy
 from core.qa_engine import answer_screening_question
 from core.security_guard import wrap_untrusted_content
+from core.state_machine import ApplicationState
 from db.database import Database
+
+# Workflow lifecycle states (core.state_machine.ApplicationState) are advanced
+# exclusively by the state machine / workflow layer with proper confirmation
+# evidence and legal transitions. They must never be spoofed as a manual
+# ``status`` through this tracking tool.
+_WORKFLOW_LIFECYCLE_STATES: frozenset[str] = frozenset(
+    state.value for state in ApplicationState
+)
 
 mcp = MCPServer(
     name="autoapply_mcp",
@@ -345,17 +354,32 @@ def job_track_application(
     notes: str | None = None,
     application_id: int | None = None,
 ) -> str:
-    """Insert or update a tracked job application in SQLite."""
+    """Insert or update a tracked job application in SQLite.
+
+    Workflow lifecycle states (CONFIRMED, SUBMISSION_ATTEMPTED, etc.) are
+    managed exclusively by core.state_machine with confirmation evidence and
+    legal transitions; they are rejected here to prevent status spoofing.
+    Legitimate manual statuses (applied, interview, rejected, closed, ...)
+    are still recorded as history.
+    """
     db = _get_db()
+    normalized_status = (status or "discovered").strip()
+    if normalized_status.upper() in _WORKFLOW_LIFECYCLE_STATES:
+        raise ValueError(
+            f"Status '{normalized_status}' is a workflow lifecycle state managed "
+            "by core.state_machine and cannot be set manually via "
+            "job_track_application. Use a manual status such as 'applied', "
+            "'interview', 'rejected', or 'closed'."
+        )
     if application_id is not None:
-        db.update_status(application_id, status, notes)
-        return json.dumps({"updated_id": application_id, "status": status})
+        db.update_status(application_id, normalized_status, notes)
+        return json.dumps({"updated_id": application_id, "status": normalized_status})
 
     if db.exists(external_id, platform):
         for app in db.get_all_applications(limit=500):
             if app.external_id == external_id and app.platform == platform:
-                db.update_status(app.id, status, notes)
-                return json.dumps({"updated_id": app.id, "status": status})
+                db.update_status(app.id, normalized_status, notes)
+                return json.dumps({"updated_id": app.id, "status": normalized_status})
 
     new_id = db.save_application(
         external_id=external_id,
@@ -369,12 +393,12 @@ def job_track_application(
         resume_path=resume_path,
         cover_letter_path=cover_letter_path,
         cover_letter_text=None,
-        status=status,
+        status=normalized_status,
         error_message=None,
     )
     if notes:
-        db.update_status(new_id, status, notes)
-    return json.dumps({"created_id": new_id, "status": status})
+        db.update_status(new_id, normalized_status, notes)
+    return json.dumps({"created_id": new_id, "status": normalized_status})
 
 
 @mcp.tool(
