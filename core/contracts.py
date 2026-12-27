@@ -55,6 +55,7 @@ class JobIdentity(BaseModel):
     ats_job_id: str = ""
     posting_date: str = ""
     canonical_url: str
+    description: str = ""
 
 
 class DedupMatch(BaseModel):
