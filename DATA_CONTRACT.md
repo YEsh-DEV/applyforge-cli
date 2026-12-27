@@ -30,10 +30,10 @@ Never committed to version control, never overwritten by system updates, and nev
 | `profile/profile.yaml` | Candidate identity, education, target preferences | Personal data (no passwords or gov IDs) |
 | `profile/facts/*.yaml` | Evidence-backed facts (`education`, `experience`, `projects`, `skills`, `achievements`) | Personal career data |
 | `profile/answer-memory.yaml` | Approved answers to previously seen application questions | Personal form answers |
-| `data/` & `~/.autoapply/*.db` | SQLite databases (`applications`, `application_events`, `approval_snapshots`, `verification_reports`, `company_research`) | Local tracking & audit trail |
+| `data/` & `~/.autoapply/*.db` | SQLite databases (`applications`, `application_events`, `approval_snapshots` incl. `proposed_answers_json`, `verification_reports` incl. `resume_sha256`, `company_research`) | Local tracking & audit trail |
 | `applications/` & `~/.autoapply/profile/` | Generated `.md`, `.tex`, `.pdf` resumes, cover letters, and `.bundle.json` provenance sidecars | Generated artifacts |
 | `~/.autoapply/browser_profile/` | Persistent Playwright session cookies/login state | Sensitive session state |
-| `OS Keyring` / `.env` | API keys (`NVIDIA_API_KEY`, `GEMINI_API_KEY`) | Secrets (never stored in YAML or DB) |
+| `OS Keyring` / `.env` | API keys (`NVIDIA_API_KEY`, `GEMINI_API_KEY`) and optional `NVIDIA_MODEL` | Secrets / runtime env (never stored in YAML or DB) |
 
 ---
 
