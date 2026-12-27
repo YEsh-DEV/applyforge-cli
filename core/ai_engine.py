@@ -17,12 +17,14 @@ from pathlib import Path
 
 import requests
 
+from core.security_guard import redact_sensitive_data
+
 logger = logging.getLogger(__name__)
 _last_llm_meta = threading.local()
 
 # Default models per provider
 DEFAULT_MODELS = {
-    "nvidia": "meta/llama-3.3-70b-instruct",
+    "nvidia": "qwen/qwen4-35b-a3b",
     "anthropic": "claude-sonnet-4-20250514",
     "openai": "gpt-4o",
     "google": "gemini-3.5-flash-lite",
@@ -33,6 +35,14 @@ GOOGLE_FALLBACK_MODELS = (
     "gemini-3.5-flash-lite",
     "gemini-3-flash-preview",
     "gemini-flash-latest",
+)
+
+# NVIDIA fallback models tried in order when the primary NVIDIA model is
+# retired (410), not found (404), or transiently unavailable (503).
+NVIDIA_FALLBACK_MODELS = (
+    "qwen/qwen4-35b-a3b",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
 )
 
 # API endpoints per provider
@@ -262,7 +272,9 @@ def validate_api_key(provider: str, api_key: str, model: str | None = None) -> b
         _call_llm(provider, api_key, model, "Reply with OK", timeout=15)
         return True
     except Exception as e:
-        logger.debug("API key validation failed for %s: %s", provider, e)
+        logger.debug(
+            "API key validation failed for %s: %s", provider, redact_sensitive_data(str(e))
+        )
         return False
 
 
@@ -283,10 +295,14 @@ def _call_llm(
 
     Retries up to MAX_RETRIES times on transient errors (429, 5xx, network
     errors) with exponential backoff (1s, 2s, 4s). Non-retryable errors
-    (401, 403, 400) fail immediately.
+    (400, 401, 403, 404, 410) fail immediately so the caller falls through
+    to the next model/provider without waiting on retries.
+
+    All raised/logged error text is passed through redact_sensitive_data so
+    API keys never leak into logs or error messages.
 
     Args:
-        provider: One of "anthropic", "openai", "google", "deepseek".
+        provider: One of "anthropic", "openai", "google", "deepseek", "nvidia".
         api_key: API key for the provider.
         model: Model identifier.
         prompt: The prompt to send.
@@ -316,15 +332,16 @@ def _call_llm(
             return call_fn()
         except RuntimeError as e:
             last_error = e
-            # Don't retry auth/client errors
+            # Don't retry auth/client errors or retired models (410) — fall
+            # through to the fallback chain immediately.
             error_msg = str(e)
-            if any(f"({code})" in error_msg for code in (400, 401, 403, 404)):
+            if any(f"({code})" in error_msg for code in (400, 401, 403, 404, 410)):
                 raise
             if attempt < MAX_RETRIES:
                 delay = RETRY_BASE_DELAY * (2 ** attempt)
                 logger.warning(
                     "LLM call attempt %d/%d failed (%s), retrying in %.1fs...",
-                    attempt + 1, MAX_RETRIES + 1, e, delay,
+                    attempt + 1, MAX_RETRIES + 1, redact_sensitive_data(str(e)), delay,
                 )
                 time.sleep(delay)
         except (requests.ConnectionError, requests.Timeout) as e:
@@ -333,11 +350,14 @@ def _call_llm(
                 delay = RETRY_BASE_DELAY * (2 ** attempt)
                 logger.warning(
                     "LLM call attempt %d/%d failed (%s), retrying in %.1fs...",
-                    attempt + 1, MAX_RETRIES + 1, type(e).__name__, delay,
+                    attempt + 1, MAX_RETRIES + 1, redact_sensitive_data(type(e).__name__), delay,
                 )
                 time.sleep(delay)
 
-    raise RuntimeError(f"LLM call failed after {MAX_RETRIES + 1} attempts: {last_error}")
+    raise RuntimeError(
+        f"LLM call failed after {MAX_RETRIES + 1} attempts: "
+        f"{redact_sensitive_data(str(last_error))}"
+    )
 
 
 def _call_anthropic(api_key: str, model: str, prompt: str, timeout: int) -> str:
@@ -414,7 +434,9 @@ def _raise_api_error(provider: str, resp: requests.Response) -> None:
     except Exception as e:
         logger.debug("Failed to parse API error response: %s", e)
         msg = resp.text
-    raise RuntimeError(f"{provider} API error ({resp.status_code}): {msg}")
+    raise RuntimeError(
+        f"{provider} API error ({resp.status_code}): {redact_sensitive_data(str(msg))}"
+    )
 
 
 def invoke_llm_with_meta(
@@ -442,6 +464,10 @@ def invoke_llm_with_meta(
             for fb_model in GOOGLE_FALLBACK_MODELS:
                 if fb_model not in models_to_try:
                     models_to_try.append(fb_model)
+        elif provider == "nvidia":
+            for fb_model in NVIDIA_FALLBACK_MODELS:
+                if fb_model not in models_to_try:
+                    models_to_try.append(fb_model)
 
         for m_idx, candidate_model in enumerate(models_to_try):
             try:
@@ -450,13 +476,15 @@ def invoke_llm_with_meta(
                     logger.info("Fallback provider %s (%s) succeeded", provider, candidate_model)
                 return text, provider, candidate_model
             except Exception as exc:
-                err_str = str(exc)
+                err_str = redact_sensitive_data(str(exc))
                 logger.warning(
-                    "LLM provider %s (%s) failed: %s", provider, candidate_model, exc
+                    "LLM provider %s (%s) failed: %s", provider, candidate_model, err_str
                 )
-                errors.append(f"{provider}({candidate_model}): {exc}")
-                # Only try sibling Google models on model-retired/404 or transient 503
-                if provider == "google" and any(code in err_str for code in ("(404)", "(503)")):
+                errors.append(f"{provider}({candidate_model}): {err_str}")
+                # Only try sibling models on model-retired/404 or transient 503
+                if provider in ("google", "nvidia") and any(
+                    f"({code})" in err_str for code in ("410", "404", "503")
+                ):
                     continue
                 break
 
