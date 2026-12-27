@@ -398,6 +398,243 @@ def job_list_applications(
     return json.dumps([r.model_dump() for r in rows], indent=2)
 
 
+@mcp.tool(
+    name="job_analyze",
+    annotations=ToolAnnotations(
+        title="Analyze Job Posting",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=True,
+    ),
+)
+def job_analyze(
+    url: str,
+    title: str = "",
+    company: str = "",
+    description: str = "",
+    location: str = "",
+    requisition_id: str = "",
+) -> str:
+    """Analyze URL/JD (liveness, policy, dedup, scam) and advance to ANALYZED."""
+    from core.workflow import analyze_posting
+
+    return json.dumps(
+        analyze_posting(
+            _get_db(),
+            url=url,
+            title=title,
+            company=company,
+            description=description,
+            location=location,
+            requisition_id=requisition_id,
+        ),
+        indent=2,
+    )
+
+
+@mcp.tool(
+    name="job_score",
+    annotations=ToolAnnotations(
+        title="Score Job Fit",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    ),
+)
+def job_score(
+    application_id: int,
+    description: str = "",
+    skills: list[str] | None = None,
+    min_score: int | None = None,
+) -> str:
+    """Run two-stage Fit Gate on an analyzed application."""
+    from core.workflow import _resolve_user_paths, score_application
+
+    profile_path, facts_dir, _ = _resolve_user_paths(get_data_dir())
+    job_payload: dict = {}
+    if description:
+        job_payload["description"] = description
+    if skills is not None:
+        job_payload["skills"] = skills
+    return json.dumps(
+        score_application(
+            _get_db(),
+            application_id,
+            job_payload=job_payload or None,
+            profile_path=profile_path,
+            facts_dir=facts_dir,
+            min_score=min_score,
+        ),
+        indent=2,
+    )
+
+
+@mcp.tool(
+    name="job_research",
+    annotations=ToolAnnotations(
+        title="Research Employer",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=True,
+    ),
+)
+def job_research(
+    company: str,
+    official_domain: str = "",
+    target_role: str = "",
+    fetch_live: bool = False,
+) -> str:
+    """Research an employer with source tiers and draft-only referral suggestions."""
+    from core.workflow import research_employer
+
+    return json.dumps(
+        research_employer(
+            _get_db(),
+            company=company,
+            official_domain=official_domain,
+            target_role=target_role,
+            fetch_live=fetch_live,
+        ),
+        indent=2,
+    )
+
+
+@mcp.tool(
+    name="job_prepare",
+    annotations=ToolAnnotations(
+        title="Prepare Verified Package",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    ),
+)
+def job_prepare(
+    application_id: int,
+    resume_markdown: str,
+    cover_letter_text: str = "",
+    template: str = "classic",
+) -> str:
+    """Render LaTeX+PDF package and advance to DOCUMENTS_GENERATED."""
+    from core.workflow import _resolve_user_paths, prepare_application_package
+
+    _, facts_dir, _ = _resolve_user_paths(get_data_dir())
+    return json.dumps(
+        prepare_application_package(
+            _get_db(),
+            application_id,
+            resume_markdown=resume_markdown,
+            cover_letter_text=cover_letter_text,
+            template=template,
+            facts_dir=facts_dir,
+            data_dir=get_data_dir(),
+        ),
+        indent=2,
+    )
+
+
+@mcp.tool(
+    name="job_verify",
+    annotations=ToolAnnotations(
+        title="Verify Application Package",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    ),
+)
+def job_verify(
+    application_id: int,
+    resume_markdown: str,
+    cover_letter_text: str = "",
+) -> str:
+    """Run deterministic offline verification + PDF ATS check."""
+    from core.contracts import DocumentBuildMetadata, TailoredDocumentBundle
+    from core.workflow import _resolve_user_paths, verify_application
+
+    profile_path, facts_dir, answer_memory_path = _resolve_user_paths(get_data_dir())
+    bundle = TailoredDocumentBundle(
+        resume_markdown=resume_markdown,
+        cover_letter_text=cover_letter_text,
+        metadata=DocumentBuildMetadata(),
+    )
+    return json.dumps(
+        verify_application(
+            _get_db(),
+            application_id,
+            bundle=bundle,
+            facts_dir=facts_dir,
+            profile_path=profile_path,
+            answer_memory_path=answer_memory_path,
+        ),
+        indent=2,
+    )
+
+
+@mcp.tool(
+    name="job_form",
+    annotations=ToolAnnotations(
+        title="Inspect Application Form",
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def job_form(
+    application_id: int,
+    raw_fields: list[dict],
+    site_terms_verified: bool = False,
+) -> str:
+    """Classify form fields and return canonical answer/handoff plan."""
+    from core.workflow import _resolve_user_paths, inspect_application_form
+
+    profile_path, _, answer_memory_path = _resolve_user_paths(get_data_dir())
+    return json.dumps(
+        inspect_application_form(
+            _get_db(),
+            application_id,
+            raw_fields=raw_fields,
+            profile_path=profile_path,
+            answer_memory_path=answer_memory_path,
+            site_terms_verified=site_terms_verified,
+        ),
+        indent=2,
+    )
+
+
+@mcp.tool(
+    name="job_review",
+    annotations=ToolAnnotations(
+        title="Review and Approve Application",
+        read_only_hint=False,
+        destructive_hint=False,
+        idempotent_hint=False,
+        open_world_hint=False,
+    ),
+)
+def job_review(
+    application_id: int,
+    proposed_answers: dict | None = None,
+    approve: bool = False,
+) -> str:
+    """Advance reviewed package and optionally record SHA-256 approval snapshot."""
+    from core.workflow import review_and_approve_application
+
+    return json.dumps(
+        review_and_approve_application(
+            _get_db(),
+            application_id,
+            proposed_answers=proposed_answers,
+            approve=approve,
+        ),
+        indent=2,
+    )
+
+
 def main() -> None:
     """Run the ApplyForge MCP server over STDIO."""
     mcp.run(transport="stdio")

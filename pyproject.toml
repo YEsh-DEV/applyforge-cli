@@ -49,7 +49,7 @@ autoapply-mcp = "mcp_server:main"
 py-modules = ["cli", "mcp_server"]
 
 [tool.setuptools.packages.find]
-include = ["bot*", "config*", "core*", "db*", "routes*", "shell*"]
+include = ["bot*", "config*", "core*", "db*", "providers*", "routes*", "shell*"]
 
 # ─── Ruff ────────────────────────────────────────────────────────────────
 
