@@ -15,6 +15,7 @@ from bot.apply.ashby import AshbyApplier
 from bot.apply.workday import WorkdayApplier
 from bot.search.base import RawJob
 from core.filter import ScoredJob
+from core.submission_controller import authorized_submission_context
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -106,9 +107,11 @@ class TestWorkdayApplierSuccess:
 
         page.query_selector.side_effect = qs
         applier = WorkdayApplier(page)
-        result = applier.apply(
-            _make_scored_job(), Path("/tmp/resume.pdf"), "cover", _make_profile()
-        )
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job, Path("/tmp/resume.pdf"), "cover", _make_profile()
+            )
         assert result.success is True
 
     @patch("bot.apply.base.time.sleep")
@@ -116,7 +119,9 @@ class TestWorkdayApplierSuccess:
         page = _make_page()
         page.query_selector.return_value = MagicMock()
         applier = WorkdayApplier(page)
-        result = applier.apply(_make_scored_job(), None, "", _make_profile())
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.captcha_detected is True
 
@@ -125,7 +130,9 @@ class TestWorkdayApplierSuccess:
         page = _make_page()
         page.query_selector.return_value = None
         applier = WorkdayApplier(page)
-        result = applier.apply(_make_scored_job(), None, "", _make_profile())
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.manual_required is True
         assert "Apply button not found" in result.error_message
@@ -135,7 +142,9 @@ class TestWorkdayApplierSuccess:
         page = _make_page()
         page.goto.side_effect = Exception("Network timeout")
         applier = WorkdayApplier(page)
-        result = applier.apply(_make_scored_job(), None, "", _make_profile())
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert "Network timeout" in result.error_message
 
@@ -156,7 +165,9 @@ class TestWorkdayApplierSuccess:
 
         page.query_selector.side_effect = qs
         applier = WorkdayApplier(page)
-        result = applier.apply(_make_scored_job(), None, "", _make_profile())
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert "ran out of steps" in result.error_message
 
@@ -504,7 +515,9 @@ class TestWorkdayCoverageGaps:
 
         page.query_selector.side_effect = qs
         applier = WorkdayApplier(page)
-        result = applier.apply(_make_scored_job(), None, "", _make_profile())
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.captcha_detected is True
         assert "CAPTCHA detected" in result.error_message
@@ -543,7 +556,9 @@ class TestWorkdayCoverageGaps:
         page.query_selector.side_effect = qs
         page.query_selector_all.return_value = []
         applier = WorkdayApplier(page)
-        result = applier.apply(_make_scored_job(), None, "", _make_profile())
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
 
     @patch("bot.apply.base.time.sleep")
@@ -582,7 +597,9 @@ class TestWorkdayCoverageGaps:
         page.query_selector.side_effect = qs
         page.query_selector_all.return_value = []
         applier = WorkdayApplier(page)
-        result = applier.apply(_make_scored_job(), None, "", _make_profile())
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
 
     @patch("bot.apply.base.time.sleep")
@@ -614,7 +631,9 @@ class TestWorkdayCoverageGaps:
         page.query_selector.side_effect = qs
         page.query_selector_all.return_value = []
         applier = WorkdayApplier(page)
-        result = applier.apply(_make_scored_job(), None, "", _make_profile())
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
 
     @patch("bot.apply.base.time.sleep")
@@ -649,7 +668,9 @@ class TestWorkdayCoverageGaps:
         page.query_selector.side_effect = qs
         page.query_selector_all.return_value = []
         applier = WorkdayApplier(page)
-        result = applier.apply(_make_scored_job(), None, "", _make_profile())
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
 
     @patch("bot.apply.base.time.sleep")
@@ -819,7 +840,8 @@ class TestAshbyApplierSuccess:
         page.query_selector.side_effect = qs
         applier = AshbyApplier(page)
         job = _make_scored_job("https://jobs.ashbyhq.com/acme/app/123", "ashby")
-        result = applier.apply(job, Path("/tmp/resume.pdf"), "cover", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, Path("/tmp/resume.pdf"), "cover", _make_profile())
         assert result.success is True
 
     @patch("bot.apply.base.time.sleep")
@@ -828,7 +850,8 @@ class TestAshbyApplierSuccess:
         page.query_selector.return_value = MagicMock()
         applier = AshbyApplier(page)
         job = _make_scored_job("https://jobs.ashbyhq.com/acme/app/123", "ashby")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.captcha_detected is True
 
@@ -838,7 +861,8 @@ class TestAshbyApplierSuccess:
         page.query_selector.return_value = None
         applier = AshbyApplier(page)
         job = _make_scored_job("https://jobs.ashbyhq.com/acme/app/123", "ashby")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert result.manual_required is True
 
@@ -848,7 +872,8 @@ class TestAshbyApplierSuccess:
         page.goto.side_effect = Exception("Timeout")
         applier = AshbyApplier(page)
         job = _make_scored_job("https://jobs.ashbyhq.com/acme/app/123", "ashby")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert "Timeout" in result.error_message
 
@@ -870,7 +895,8 @@ class TestAshbyApplierSuccess:
         page.query_selector.side_effect = qs
         applier = AshbyApplier(page)
         job = _make_scored_job("https://jobs.ashbyhq.com/acme/app/123", "ashby")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is False
         assert "Ashby form error" in result.error_message
 
@@ -1118,7 +1144,8 @@ class TestAshbyCoverageGaps:
         page.query_selector.side_effect = qs
         applier = AshbyApplier(page)
         job = _make_scored_job("https://jobs.ashbyhq.com/acme/app/123", "ashby")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
         apply_btn.click.assert_called_once()
 
@@ -1136,7 +1163,8 @@ class TestAshbyCoverageGaps:
         page.query_selector.side_effect = qs
         applier = AshbyApplier(page)
         job = _make_scored_job("https://jobs.ashbyhq.com/acme/app/123", "ashby")
-        result = applier.apply(job, None, "", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, None, "", _make_profile())
         assert result.success is True
 
     @patch("bot.apply.base.time.sleep")

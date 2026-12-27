@@ -15,6 +15,7 @@ from bot.apply.greenhouse import GreenhouseApplier
 from bot.apply.lever import LeverApplier
 from bot.search.base import RawJob
 from core.filter import ScoredJob
+from core.submission_controller import authorized_submission_context
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -87,7 +88,8 @@ class TestGreenhouseApplierSuccess:
         job = _make_scored_job()
         profile = _make_profile()
 
-        result = applier.apply(job, Path("/tmp/resume.pdf"), "Cover letter", profile)
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, Path("/tmp/resume.pdf"), "Cover letter", profile)
 
         assert result.success is True
         page.goto.assert_called_once()
@@ -105,9 +107,11 @@ class TestGreenhouseApplierCaptcha:
         page.query_selector.return_value = MagicMock()
 
         applier = GreenhouseApplier(page)
-        result = applier.apply(
-            _make_scored_job(), None, "", _make_profile(),
-        )
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job, None, "", _make_profile(),
+            )
 
         assert result.success is False
         assert result.captcha_detected is True
@@ -123,9 +127,11 @@ class TestGreenhouseApplierNoSubmit:
         page.query_selector.return_value = None
 
         applier = GreenhouseApplier(page)
-        result = applier.apply(
-            _make_scored_job(), None, "", _make_profile(),
-        )
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job, None, "", _make_profile(),
+            )
 
         assert result.success is False
         assert result.manual_required is True
@@ -156,9 +162,11 @@ class TestGreenhouseApplierFormError:
         page.query_selector.side_effect = qs_side_effect
 
         applier = GreenhouseApplier(page)
-        result = applier.apply(
-            _make_scored_job(), None, "", _make_profile(),
-        )
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job, None, "", _make_profile(),
+            )
 
         assert result.success is False
         assert "Greenhouse form error" in result.error_message
@@ -174,9 +182,11 @@ class TestGreenhouseApplierException:
         page.goto.side_effect = Exception("Network timeout")
 
         applier = GreenhouseApplier(page)
-        result = applier.apply(
-            _make_scored_job(), None, "", _make_profile(),
-        )
+        job = _make_scored_job()
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job, None, "", _make_profile(),
+            )
 
         assert result.success is False
         assert "Network timeout" in result.error_message
@@ -241,7 +251,8 @@ class TestLeverApplierSuccess:
 
         applier = LeverApplier(page)
         job = _make_scored_job("https://jobs.lever.co/acme/abc-123")
-        result = applier.apply(job, Path("/tmp/resume.pdf"), "Cover letter", _make_profile())
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(job, Path("/tmp/resume.pdf"), "Cover letter", _make_profile())
 
         assert result.success is True
         # Should append /apply to URL
@@ -260,10 +271,12 @@ class TestLeverApplierCaptcha:
         page.query_selector.return_value = MagicMock()
 
         applier = LeverApplier(page)
-        result = applier.apply(
-            _make_scored_job("https://jobs.lever.co/acme/123"),
-            None, "", _make_profile(),
-        )
+        job = _make_scored_job("https://jobs.lever.co/acme/123")
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job,
+                None, "", _make_profile(),
+            )
 
         assert result.success is False
         assert result.captcha_detected is True
@@ -279,10 +292,12 @@ class TestLeverApplierNoForm:
         page.query_selector.return_value = None
 
         applier = LeverApplier(page)
-        result = applier.apply(
-            _make_scored_job("https://jobs.lever.co/acme/123"),
-            None, "", _make_profile(),
-        )
+        job = _make_scored_job("https://jobs.lever.co/acme/123")
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job,
+                None, "", _make_profile(),
+            )
 
         assert result.success is False
         assert result.manual_required is True
@@ -305,10 +320,12 @@ class TestLeverApplierNoSubmit:
         page.query_selector.side_effect = qs
 
         applier = LeverApplier(page)
-        result = applier.apply(
-            _make_scored_job("https://jobs.lever.co/acme/123"),
-            None, "", _make_profile(),
-        )
+        job = _make_scored_job("https://jobs.lever.co/acme/123")
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job,
+                None, "", _make_profile(),
+            )
 
         assert result.success is False
         assert result.manual_required is True
@@ -339,10 +356,12 @@ class TestLeverApplierFormError:
         page.query_selector.side_effect = qs
 
         applier = LeverApplier(page)
-        result = applier.apply(
-            _make_scored_job("https://jobs.lever.co/acme/123"),
-            None, "", _make_profile(),
-        )
+        job = _make_scored_job("https://jobs.lever.co/acme/123")
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job,
+                None, "", _make_profile(),
+            )
 
         assert result.success is False
         assert "Lever form error" in result.error_message
@@ -358,10 +377,12 @@ class TestLeverApplierException:
         page.goto.side_effect = Exception("Connection refused")
 
         applier = LeverApplier(page)
-        result = applier.apply(
-            _make_scored_job("https://jobs.lever.co/acme/123"),
-            None, "", _make_profile(),
-        )
+        job = _make_scored_job("https://jobs.lever.co/acme/123")
+        with authorized_submission_context(job.raw.apply_url):
+            result = applier.apply(
+                job,
+                None, "", _make_profile(),
+            )
 
         assert result.success is False
         assert "Connection refused" in result.error_message
@@ -377,10 +398,12 @@ class TestLeverApplierApplyUrlAppend:
         page.query_selector.return_value = None  # triggers form-not-found early exit
 
         applier = LeverApplier(page)
-        applier.apply(
-            _make_scored_job("https://jobs.lever.co/acme/123"),
-            None, "", _make_profile(),
-        )
+        job = _make_scored_job("https://jobs.lever.co/acme/123")
+        with authorized_submission_context(job.raw.apply_url):
+            applier.apply(
+                job,
+                None, "", _make_profile(),
+            )
 
         call_url = page.goto.call_args[0][0]
         assert call_url == "https://jobs.lever.co/acme/123/apply"
@@ -392,10 +415,12 @@ class TestLeverApplierApplyUrlAppend:
         page.query_selector.return_value = None
 
         applier = LeverApplier(page)
-        applier.apply(
-            _make_scored_job("https://jobs.lever.co/acme/123/apply"),
-            None, "", _make_profile(),
-        )
+        job = _make_scored_job("https://jobs.lever.co/acme/123/apply")
+        with authorized_submission_context(job.raw.apply_url):
+            applier.apply(
+                job,
+                None, "", _make_profile(),
+            )
 
         call_url = page.goto.call_args[0][0]
         assert call_url == "https://jobs.lever.co/acme/123/apply"
