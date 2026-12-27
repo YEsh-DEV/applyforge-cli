@@ -59,15 +59,17 @@ Instructions in `AGENTS.md` guide behavior, but **executable Python** enforces s
    - `CAPTCHA`, `MFA`, or `Google Sign-In` -> `HUMAN_HANDOFF` (user acts manually in visible browser).
    - `WAF` / security challenge / `HTTP 403` -> `STOP` (no bypass, stealth, fingerprinting, or proxy rotation).
 
-2. **Immutable Approval Snapshots (`core/approval.py`):**
+2. **Immutable Approval Snapshots (`core/approval.py`, `core/submission_controller.py`, `cli.py`):**
    - Computes `snapshot_sha256` binding `application_id`, `employer`, `job_title`, `job_url`, `resume_sha256`, `cover_letter_sha256`, `proposed_answers_sha256`, and `policy_version`.
-   - Any edit to the resume PDF, cover letter, proposed answers, job URL, or policy version invalidates the snapshot and blocks submission until re-approved.
+   - `review --answers-json` persists validated `proposed_answers_json` and `apply --answers-json` verifies submitted answers match `proposed_answers_sha256` (rejecting any omitted or modified answer payload).
+   - `execute_controlled_submission` fails closed against persisted `verification_reports` (missing, failed, cross-app, stale `DOCUMENTS_GENERATED`, or changed `resume_sha256`) and enforces single-use snapshot consumption.
+   - `bot/apply/base.py::BaseApplier.apply()` requires an active `ContextVar` capability (`authorized_submission_context`) minted exclusively by `execute_controlled_submission`.
 
-3. **Strict State Machine (`core/state_machine.py`):**
+3. **Strict State Machine (`core/state_machine.py`, `mcp_server.py`):**
    - Legal chain:
      `NEW -> ANALYZED -> FIT_APPROVED -> DOCUMENTS_GENERATED -> DOCUMENTS_VERIFIED -> HUMAN_REVIEW -> APPLICATION_READY -> HUMAN_SUBMISSION_APPROVAL -> SUBMISSION_ATTEMPTED -> CONFIRMED | UNKNOWN | FAILED`
    - Illegal transitions raise `IllegalStateTransitionError`.
-   - Transitioning to `CONFIRMED` requires non-empty `confirmation_evidence`.
+   - Transitioning to `CONFIRMED` requires non-empty `confirmation_evidence`; `job_track_application` rejects workflow lifecycle status spoofing while preserving manual tracking statuses.
    - Every transition is persisted in `application_events`.
 
 ---
