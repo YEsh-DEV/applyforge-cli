@@ -1,0 +1,16 @@
+# Example skills inventory (copy to profile/facts/skills.yaml locally).
+facts:
+  - id: "SKILL_001"
+    category: "skill"
+    title: "Core Languages & Tools"
+    technologies:
+      - Python
+      - SQL
+      - Git
+    claims:
+      - id: "CLAIM_SKILL_001"
+        text: "Proficient in Python, SQL, and Git workflows"
+        evidence:
+          - type: "repository_history"
+            reference: "github-profile-placeholder"
+        verified: false

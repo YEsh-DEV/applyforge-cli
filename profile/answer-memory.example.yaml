@@ -1,0 +1,24 @@
+# Example answer memory (copy to profile/answer-memory.yaml locally).
+# Never store passwords, session cookies, tokens, or government ID numbers here.
+answers:
+  - question_id: "work_authorization_default"
+    question: "Are you legally authorized to work in this country?"
+    semantic_type: "work_authorization"
+    answer: null
+    status: "requires_confirmation"
+    requires_user_confirmation: true
+
+  - question_id: "graduation_year_example"
+    question: "What is your expected graduation year?"
+    semantic_type: "graduation_year"
+    answer: "2028"
+    status: "approved"
+    requires_user_confirmation: false
+
+  - question_id: "preferred_location_example"
+    question: "Which work locations do you prefer?"
+    semantic_type: "preferred_location"
+    answer:
+      - "Remote"
+    status: "approved"
+    requires_user_confirmation: false
