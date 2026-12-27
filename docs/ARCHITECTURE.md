@@ -1,0 +1,70 @@
+# ApplyForge Architecture (Phase 1)
+
+ApplyForge is organized into four cleanly separated layers so business rules, security invariants, and state transitions never depend on a specific LLM client or UI.
+
+---
+
+## 1. Layered Separation
+
+```text
++-------------------------------------------------------------------+
+| 4. Integrations                                                   |
+|    - Antigravity / Claude Code Plugin (.agents/plugins/...)       |
+|    - Future ChatGPT App / External MCP Clients                    |
++-------------------------------------------------------------------+
+| 3. Adapters (Thin Interfaces — Zero Business Logic)               |
+|    - ApplyForge CLI (cli.py)                                      |
+|    - ApplyForge MCP (mcp_server.py: STDIO now, HTTP planned)      |
++-------------------------------------------------------------------+
+| 2. Deterministic Policy, Security & State Layer (ApplyForge Core) |
+|    - core/policy.py          (Portal rules & submission gate)     |
+|    - core/approval.py        (SHA-256 immutable approval binding) |
+|    - core/state_machine.py   (Strict legal transitions + events)  |
+|    - core/security_guard.py  (Secret blocklist, PII redaction,    |
+|                               untrusted-input isolation)          |
+|    - core/schemas.py         (Profile, FactBank, AnswerMemory)    |
++-------------------------------------------------------------------+
+| 1. Core Domain & Persistence (ApplyForge Core)                    |
+|    - core/package_builder.py, core/latex_compiler.py,             |
+|      core/liveness.py, core/qa_engine.py, core/filter.py,         |
+|      core/ai_engine.py (optional batch LLM fallback)              |
+|    - db/database.py (SQLite WAL + migrations)                     |
++-------------------------------------------------------------------+
+```
+
+### Provider Independence
+`ApplyForge Core` does not require Claude Code, Gemini, NVIDIA, or any single LLM vendor. In CLI/MCP brain mode, the connected AI client supplies reasoning directly and Core handles deterministic validation, LaTeX/PDF rendering, policy enforcement, and persistence.
+
+---
+
+## 2. Deterministic Controls (Code > Prompts)
+
+Instructions in `AGENTS.md` guide behavior, but **executable Python** enforces safety:
+
+1. **`ApplicationPolicy` (`core/policy.py`):**
+   - `linkedin` -> `PREPARE_ONLY` (automated submission rejected).
+   - `naukri` -> `PREPARE_ONLY` (automated submission rejected).
+   - `indeed` -> `NO_AUTOMATED_APPLY` (third-party Apply rejected).
+   - Unknown portals -> `MANUAL_HANDOFF` by default.
+   - Company career pages -> require `site_terms_verified=True` before assisted filling; still require an explicit valid approval snapshot before submission.
+   - `CAPTCHA`, `MFA`, or `Google Sign-In` -> `HUMAN_HANDOFF` (user acts manually in visible browser).
+   - `WAF` / security challenge / `HTTP 403` -> `STOP` (no bypass, stealth, fingerprinting, or proxy rotation).
+
+2. **Immutable Approval Snapshots (`core/approval.py`):**
+   - Computes `snapshot_sha256` binding `application_id`, `employer`, `job_title`, `job_url`, `resume_sha256`, `cover_letter_sha256`, `proposed_answers_sha256`, and `policy_version`.
+   - Any edit to the resume PDF, cover letter, proposed answers, job URL, or policy version invalidates the snapshot and blocks submission until re-approved.
+
+3. **Strict State Machine (`core/state_machine.py`):**
+   - Legal chain:
+     `NEW -> ANALYZED -> FIT_APPROVED -> DOCUMENTS_GENERATED -> DOCUMENTS_VERIFIED -> HUMAN_REVIEW -> APPLICATION_READY -> HUMAN_SUBMISSION_APPROVAL -> SUBMISSION_ATTEMPTED -> CONFIRMED | UNKNOWN | FAILED`
+   - Illegal transitions raise `IllegalStateTransitionError`.
+   - Transitioning to `CONFIRMED` requires non-empty `confirmation_evidence`.
+   - Every transition is persisted in `application_events`.
+
+---
+
+## 3. MCP Product Boundary & Transport Roadmap
+
+- **Current (Phase 1):** Local `STDIO` transport via `.venv/bin/autoapply-mcp` wrapped by the workspace plugin (`.agents/plugins/autoapply-copilot/`).
+- **Future:** Optional `Streamable HTTP` transport with explicit bearer auth and scope checks, plus standalone Claude Code / ChatGPT App wrappers consuming the same `ApplyForge Core` package.
+- **Out of scope in Phase 1:** Cloud multi-tenancy, public app directory submission, autonomous portal submission.
