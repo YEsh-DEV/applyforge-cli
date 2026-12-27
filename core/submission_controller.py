@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
-from core.approval import ApprovalSnapshot
+from core.approval import ApprovalSnapshot, sha256_bytes
 from core.contracts import VerificationReport
 from core.policy import (
     ApplicationPolicy,
@@ -30,6 +30,45 @@ class SubmissionAttemptResult(BaseModel):
     policy_action: PortalAction
     reason: str
     confirmation_evidence: str | None = None
+
+
+def _validate_verification_gate(
+    db: Database,
+    application_id: int,
+    resume_bytes: bytes,
+    verification_report: VerificationReport | None,
+) -> str | None:
+    """Return a rejection reason if verification is missing, failed, mismatched, or stale."""
+    if verification_report is not None and (
+        not verification_report.passed or not verification_report.deterministic_passed
+    ):
+        return f"Verification failed: {verification_report.summary or 'unverified package'}"
+
+    persisted_ver = db.get_latest_verification_report(application_id)
+    if persisted_ver is None:
+        return "Verification required: no persisted verification report found"
+    if persisted_ver.get("application_id") != application_id:
+        return "Verification report application ID mismatch"
+    if not persisted_ver.get("passed") or not persisted_ver.get("deterministic_passed"):
+        return f"Verification failed: {persisted_ver.get('summary') or 'unverified package'}"
+
+    persisted_resume_sha = persisted_ver.get("resume_sha256") or ""
+    if persisted_resume_sha and persisted_resume_sha != sha256_bytes(resume_bytes):
+        return "Verified resume SHA-256 mismatch: resume changed after verification"
+
+    events = db.get_application_events(application_id)
+    last_generated_idx = -1
+    last_verified_idx = -1
+    for idx, ev in enumerate(events):
+        to_state = ev.get("to_state")
+        if to_state == ApplicationState.DOCUMENTS_GENERATED.value:
+            last_generated_idx = idx
+        elif to_state == ApplicationState.DOCUMENTS_VERIFIED.value:
+            last_verified_idx = idx
+    if last_generated_idx > last_verified_idx:
+        return "Verification stale: documents generated after latest verification"
+
+    return None
 
 
 def execute_controlled_submission(
@@ -102,14 +141,17 @@ def execute_controlled_submission(
             ),
         )
 
-    # 4. Document verification package check
-    if verification_report is not None and not verification_report.passed:
+    # 4. Document verification package check (fail-closed against persisted DB report)
+    ver_error = _validate_verification_gate(
+        db, application_id, resume_bytes, verification_report
+    )
+    if ver_error is not None:
         return SubmissionAttemptResult(
             permitted=False,
             submitted=False,
             final_state=current_state,
             policy_action=decision.action,
-            reason=f"Verification failed: {verification_report.summary or 'unverified package'}",
+            reason=ver_error,
         )
 
     # 5. SHA-256 approval snapshot check + single-use replay guard

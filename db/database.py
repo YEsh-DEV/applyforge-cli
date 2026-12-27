@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS verification_reports (
     application_id INTEGER NOT NULL REFERENCES applications(id),
     passed INTEGER NOT NULL,
     deterministic_passed INTEGER NOT NULL,
+    resume_sha256 TEXT DEFAULT '',
     summary TEXT,
     issues_json TEXT,
     ats_report_json TEXT,
@@ -295,6 +296,15 @@ class Database:
         if "location" not in role_columns:
             conn.execute(
                 "ALTER TABLE roles ADD COLUMN location TEXT"
+            )
+
+        # Add resume_sha256 to verification_reports for existing DBs
+        vr_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(verification_reports)").fetchall()
+        }
+        if "resume_sha256" not in vr_columns:
+            conn.execute(
+                "ALTER TABLE verification_reports ADD COLUMN resume_sha256 TEXT DEFAULT ''"
             )
 
     def save_application(
@@ -1844,6 +1854,7 @@ class Database:
         summary: str,
         issues_json: str,
         ats_report_json: str | None = None,
+        resume_sha256: str = "",
     ) -> int:
         """Persist a verification report for *application_id*."""
         with self._connect() as conn:
@@ -1851,13 +1862,14 @@ class Database:
                 """
                 INSERT INTO verification_reports (
                     application_id, passed, deterministic_passed,
-                    summary, issues_json, ats_report_json
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    resume_sha256, summary, issues_json, ats_report_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     application_id,
                     1 if passed else 0,
                     1 if deterministic_passed else 0,
+                    resume_sha256,
                     summary,
                     issues_json,
                     ats_report_json,
