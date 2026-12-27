@@ -61,26 +61,21 @@ class SubmissionAttemptResult(BaseModel):
 def _validate_verification_gate(
     db: Database,
     application_id: int,
-    resume_bytes: bytes,
     verification_report: VerificationReport | None,
-) -> str | None:
-    """Return a rejection reason if verification is missing, failed, mismatched, or stale."""
+) -> tuple[str | None, str]:
+    """Validate persisted/runtime verification and return (error_reason, verified_resume_sha256)."""
     if verification_report is not None and (
         not verification_report.passed or not verification_report.deterministic_passed
     ):
-        return f"Verification failed: {verification_report.summary or 'unverified package'}"
+        return f"Verification failed: {verification_report.summary or 'unverified package'}", ""
 
     persisted_ver = db.get_latest_verification_report(application_id)
     if persisted_ver is None:
-        return "Verification required: no persisted verification report found"
+        return "Verification required: no persisted verification report found", ""
     if persisted_ver.get("application_id") != application_id:
-        return "Verification report application ID mismatch"
+        return "Verification report application ID mismatch", ""
     if not persisted_ver.get("passed") or not persisted_ver.get("deterministic_passed"):
-        return f"Verification failed: {persisted_ver.get('summary') or 'unverified package'}"
-
-    persisted_resume_sha = persisted_ver.get("resume_sha256") or ""
-    if persisted_resume_sha and persisted_resume_sha != sha256_bytes(resume_bytes):
-        return "Verified resume SHA-256 mismatch: resume changed after verification"
+        return f"Verification failed: {persisted_ver.get('summary') or 'unverified package'}", ""
 
     events = db.get_application_events(application_id)
     last_generated_idx = -1
@@ -92,9 +87,9 @@ def _validate_verification_gate(
         elif to_state == ApplicationState.DOCUMENTS_VERIFIED.value:
             last_verified_idx = idx
     if last_generated_idx > last_verified_idx:
-        return "Verification stale: documents generated after latest verification"
+        return "Verification stale: documents generated after latest verification", ""
 
-    return None
+    return None, str(persisted_ver.get("resume_sha256") or "")
 
 
 def execute_controlled_submission(
@@ -168,8 +163,8 @@ def execute_controlled_submission(
         )
 
     # 4. Document verification package check (fail-closed against persisted DB report)
-    ver_error = _validate_verification_gate(
-        db, application_id, resume_bytes, verification_report
+    ver_error, persisted_resume_sha = _validate_verification_gate(
+        db, application_id, verification_report
     )
     if ver_error is not None:
         return SubmissionAttemptResult(
@@ -180,7 +175,7 @@ def execute_controlled_submission(
             reason=ver_error,
         )
 
-    # 5. SHA-256 approval snapshot check + single-use replay guard
+    # 5. SHA-256 approval snapshot check + verified-resume hash check + replay guard
     snap_ok, snap_reason = validate_submission_permission(
         decision,
         snapshot,
@@ -200,6 +195,15 @@ def execute_controlled_submission(
             final_state=current_state,
             policy_action=decision.action,
             reason=snap_reason,
+        )
+
+    if persisted_resume_sha and persisted_resume_sha != sha256_bytes(resume_bytes):
+        return SubmissionAttemptResult(
+            permitted=False,
+            submitted=False,
+            final_state=current_state,
+            policy_action=decision.action,
+            reason="Verified resume SHA-256 mismatch: resume changed after verification",
         )
 
     assert snapshot is not None
