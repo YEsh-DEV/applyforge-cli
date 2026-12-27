@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from core.approval import ApprovalSnapshot
 from core.contracts import VerificationReport
 from core.policy import (
+    ApplicationPolicy,
     PortalAction,
     evaluate_portal_policy,
     validate_submission_permission,
@@ -50,6 +51,7 @@ def execute_controlled_submission(
     captcha_detected: bool = False,
     mfa_or_oauth_required: bool = False,
     waf_or_http403: bool = False,
+    policy: ApplicationPolicy | None = None,
     actor: str = "user",
 ) -> SubmissionAttemptResult:
     """Enforce portal policy, state, package verification, and SHA-256 approval before submit."""
@@ -66,6 +68,7 @@ def execute_controlled_submission(
         mfa_or_oauth_required=mfa_or_oauth_required,
         waf_or_http403=waf_or_http403,
         site_terms_verified=site_terms_verified,
+        policy=policy,
     )
     if decision.action != PortalAction.ASSISTED_FILL_ALLOWED:
         return SubmissionAttemptResult(
@@ -109,7 +112,7 @@ def execute_controlled_submission(
             reason=f"Verification failed: {verification_report.summary or 'unverified package'}",
         )
 
-    # 5. SHA-256 approval snapshot check
+    # 5. SHA-256 approval snapshot check + single-use replay guard
     snap_ok, snap_reason = validate_submission_permission(
         decision,
         snapshot,
@@ -120,6 +123,7 @@ def execute_controlled_submission(
         resume_bytes=resume_bytes,
         cover_letter_text=cover_letter_text,
         proposed_answers=proposed_answers,
+        policy=policy,
     )
     if not snap_ok:
         return SubmissionAttemptResult(
@@ -130,13 +134,26 @@ def execute_controlled_submission(
             reason=snap_reason,
         )
 
-    # 6. Record SUBMISSION_ATTEMPTED before calling external submission callback
+    assert snapshot is not None
+    replayed, replay_reason = db.is_snapshot_consumed_or_revoked(snapshot.snapshot_sha256)
+    if replayed:
+        return SubmissionAttemptResult(
+            permitted=False,
+            submitted=False,
+            final_state=current_state,
+            policy_action=decision.action,
+            reason=replay_reason,
+        )
+
+    # 6. Mark single-use snapshot consumed & record SUBMISSION_ATTEMPTED before external callback
+    db.mark_approval_snapshot_consumed(snapshot.snapshot_sha256)
     transition_application(
         db,
         application_id,
         ApplicationState.SUBMISSION_ATTEMPTED,
         actor=actor,
         reason="Portal policy, state, and SHA-256 approval verified",
+        metadata={"snapshot_sha256": snapshot.snapshot_sha256},
     )
 
     # 7. Execute callback and record CONFIRMED / UNKNOWN / FAILED
