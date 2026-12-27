@@ -190,6 +190,7 @@ def run_bot(
 
                             decision, edited_cl = _wait_for_review(state)
                             if decision == "stop":
+                                state.stop()
                                 break
                             if decision == "skip":
                                 emit(
@@ -258,6 +259,7 @@ def run_bot(
                             login_decision = state.wait_for_login()
 
                             if login_decision == "stop":
+                                state.stop()
                                 break
                             if login_decision == "skip":
                                 emit(
@@ -522,68 +524,23 @@ def _ingest_llm_output(resume_path, config, db) -> None:
 
 
 def _apply_to_job(scored, resume_path, cover_letter_text, config, page, db=None):
-    """Apply to a job using the appropriate platform applier.
+    """Apply boundary for legacy loop — enforces ApplicationPolicy & manual handoff.
 
-    Integrates portal auth: detects login walls after navigation,
-    attempts auto-login with stored credentials, and signals login_required
-    when manual intervention is needed (FR-086–FR-089).
+    Legacy autonomous submission without a SHA-256 ApprovalSnapshot and
+    explicit human review is disabled; portals are routed to manual handoff.
     """
-    from core.portal_auth import PortalAuthManager
+    from core.policy import evaluate_portal_policy
 
-    platform = detect_ats(scored.raw.apply_url) or scored.raw.platform
-
-    applier_cls = APPLIERS.get(platform)
-    if not applier_cls:
-        return ApplyResult(
-            success=False, manual_required=True,
-            error_message=f"No applier for platform: {platform}",
-        )
-
-    # Navigate to the apply URL first to check for login walls
-    try:
-        page.goto(
-            scored.raw.apply_url,
-            wait_until="domcontentloaded",
-            timeout=30000,
-        )
-    except Exception as e:
-        logger.warning("Navigation failed for %s: %s", scored.raw.apply_url, e)
-
-    # Login detection + auto-login (FR-087, FR-088)
-    if db and PortalAuthManager.detect_login_wall(page):
-        domain = PortalAuthManager.extract_domain(scored.raw.apply_url)
-        portal_type = PortalAuthManager.detect_portal_type(scored.raw.apply_url)
-        auth_mgr = PortalAuthManager(db)
-
-        logger.info("Login wall detected at %s (domain: %s)", scored.raw.apply_url, domain)
-
-        # Try auto-login with stored credentials
-        if auth_mgr.get_credential(domain):
-            if auth_mgr.try_auto_login(page, domain, portal_type):
-                logger.info("Auto-login succeeded for %s", domain)
-            else:
-                # Auto-login failed — signal browser handoff (FR-089)
-                logger.warning("Auto-login failed for %s, requesting manual login", domain)
-                return ApplyResult(
-                    success=False,
-                    login_required=True,
-                    login_domain=domain,
-                    login_portal_type=portal_type,
-                    error_message=f"Auto-login failed at {domain}",
-                )
-        else:
-            # No stored credentials — signal browser handoff (FR-089)
-            logger.info("No credentials for %s, requesting manual login", domain)
-            return ApplyResult(
-                success=False,
-                login_required=True,
-                login_domain=domain,
-                login_portal_type=portal_type,
-                error_message=f"Login required at {domain} (first visit)",
-            )
-
-    applier = applier_cls(page)
-    return applier.apply(scored, resume_path, cover_letter_text, config.profile)
+    decision = evaluate_portal_policy(
+        scored.raw.apply_url,
+        scored.raw.platform,
+        site_terms_verified=False,
+    )
+    return ApplyResult(
+        success=False,
+        manual_required=True,
+        error_message=f"Blocked by ApplicationPolicy ({decision.action.value}): {decision.reason}",
+    )
 
 
 def _save_job_description(scored: ScoredJob, profile_dir: Path) -> Path | None:

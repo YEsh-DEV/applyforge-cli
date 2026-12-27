@@ -62,12 +62,13 @@ DEFAULT_POLICY = ApplicationPolicy()
 
 
 def _resolve_portal_name(url: str, platform: str | None = None) -> str:
-    detected = detect_ats(url) if url else None
+    url_str = url if isinstance(url, str) else ""
+    detected = detect_ats(url_str) if url_str else None
     if detected:
         return detected
-    if platform and platform.strip():
+    if isinstance(platform, str) and platform.strip():
         return platform.strip().lower()
-    host = (urlparse(url or "").hostname or "").lower()
+    host = (urlparse(url_str).hostname or "").lower()
     if "linkedin." in host:
         return "linkedin"
     if "naukri." in host:
