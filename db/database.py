@@ -7,8 +7,10 @@ Implements: FR-004 (SQLite database), FR-005 (application storage),
 from __future__ import annotations
 
 import csv
+import json
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from db.models import Application, FeedEvent
 
@@ -181,6 +183,7 @@ CREATE TABLE IF NOT EXISTS approval_snapshots (
     resume_sha256 TEXT NOT NULL,
     cover_letter_sha256 TEXT NOT NULL,
     proposed_answers_sha256 TEXT NOT NULL,
+    proposed_answers_json TEXT DEFAULT '{}',
     policy_version TEXT NOT NULL,
     snapshot_sha256 TEXT NOT NULL,
     approval_status TEXT NOT NULL DEFAULT 'approved',
@@ -305,6 +308,15 @@ class Database:
         if "resume_sha256" not in vr_columns:
             conn.execute(
                 "ALTER TABLE verification_reports ADD COLUMN resume_sha256 TEXT DEFAULT ''"
+            )
+
+        # Add proposed_answers_json to approval_snapshots for existing DBs
+        as_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(approval_snapshots)").fetchall()
+        }
+        if "proposed_answers_json" not in as_columns:
+            conn.execute(
+                "ALTER TABLE approval_snapshots ADD COLUMN proposed_answers_json TEXT DEFAULT '{}'"
             )
 
     def save_application(
@@ -1678,8 +1690,21 @@ class Database:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def save_approval_snapshot(self, snapshot) -> int:
+    def save_approval_snapshot(
+        self,
+        snapshot,
+        *,
+        proposed_answers: dict[str, Any] | None = None,
+    ) -> int:
         """Persist an ApprovalSnapshot after superseding any prior approved snapshots."""
+        from core.security_guard import assert_no_forbidden_secrets
+
+        answers = proposed_answers if proposed_answers is not None else {}
+        assert_no_forbidden_secrets(answers, context="proposed_answers")
+        answers_json = json.dumps(
+            answers, sort_keys=True, ensure_ascii=True, separators=(",", ":")
+        )
+
         with self._connect() as conn:
             conn.execute(
                 """
@@ -1694,8 +1719,9 @@ class Database:
                 INSERT INTO approval_snapshots (
                     application_id, employer, job_title, job_url,
                     resume_sha256, cover_letter_sha256, proposed_answers_sha256,
-                    policy_version, snapshot_sha256, approval_status, approved_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    proposed_answers_json, policy_version, snapshot_sha256,
+                    approval_status, approved_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     snapshot.application_id,
@@ -1705,6 +1731,7 @@ class Database:
                     snapshot.resume_sha256,
                     snapshot.cover_letter_sha256,
                     snapshot.proposed_answers_sha256,
+                    answers_json,
                     snapshot.policy_version,
                     snapshot.snapshot_sha256,
                     snapshot.approval_status,
