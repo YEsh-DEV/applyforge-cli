@@ -7,10 +7,12 @@ job discovery with human-in-the-loop review and safe portal handoffs.
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 import uuid
 from pathlib import Path
+from typing import Any
 
 import click
 from rich.console import Console
@@ -548,16 +550,43 @@ def tailor(
         console.print(f"  Cover Letter PDF: {meta.get('cover_letter_pdf_path')}")
 
 
+def _load_answers_json(answers_json: Path | None) -> dict[str, Any]:
+    """Load proposed form answers from a JSON object file, or return {}."""
+    if answers_json is None:
+        return {}
+    try:
+        loaded = json.loads(answers_json.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise click.ClickException(f"Invalid --answers-json file: {exc}") from exc
+    if not isinstance(loaded, dict):
+        raise click.ClickException("--answers-json must contain a JSON object.")
+    return loaded
+
+
 @cli.command("apply")
 @click.option("--job-id", type=int, default=None, help="Apply to a single discovered job ID from SQLite.")
 @click.option("--mode", type=click.Choice(["dry-run", "review", "watch", "full_auto"]), default="review", show_default=True)
 @click.option("--max-apply", type=int, default=10, show_default=True, help="Maximum applications in this CLI run.")
 @click.option("--site-terms-verified", is_flag=True, help="Confirm applicable career page terms were verified.")
-def apply_cmd(job_id: int | None, mode: str, max_apply: int, site_terms_verified: bool) -> None:
+@click.option(
+    "--answers-json",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Path to JSON file of approved form answers.",
+)
+def apply_cmd(
+    job_id: int | None,
+    mode: str,
+    max_apply: int,
+    site_terms_verified: bool,
+    answers_json: Path | None,
+) -> None:
     """Apply to discovered jobs with policy checks, LaTeX docs, and safe handoff."""
     from bot.bot import APPLIERS
     from bot.browser import BrowserManager
     from core.policy import PortalAction, evaluate_portal_policy
+
+    submitted_answers = _load_answers_json(answers_json)
 
     cfg = _require_config()
     db = _get_db()
@@ -705,7 +734,7 @@ def apply_cmd(job_id: int | None, mode: str, max_apply: int, site_terms_verified
                 platform=app.platform,
                 resume_bytes=resume_bytes,
                 cover_letter_text=cl_text,
-                proposed_answers={},
+                proposed_answers=submitted_answers,
                 snapshot=snapshot,
                 human_approved=True,
                 submit_fn=_do_controlled_submit,
@@ -1021,13 +1050,20 @@ def form_cmd(job_id: int, fields_json: Path, site_terms_verified: bool) -> None:
 @cli.command("review")
 @click.option("--job-id", type=int, required=True, help="Application ID.")
 @click.option("--approve", is_flag=True, help="Grant explicit SHA-256 submission approval.")
-def review_cmd(job_id: int, approve: bool) -> None:
+@click.option(
+    "--answers-json",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Path to JSON file of proposed form answers.",
+)
+def review_cmd(job_id: int, approve: bool, answers_json: Path | None) -> None:
     """Review application package and optionally record SHA-256 approval snapshot."""
-    import json
-
     from core.workflow import review_and_approve_application
 
-    out = review_and_approve_application(_get_db(), job_id, approve=approve)
+    answers = _load_answers_json(answers_json)
+    out = review_and_approve_application(
+        _get_db(), job_id, proposed_answers=answers, approve=approve
+    )
     click.echo(json.dumps(out, indent=2))
 
 

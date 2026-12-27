@@ -474,6 +474,7 @@ def review_and_approve_application(
         if cur != ApplicationState.APPLICATION_READY.value:
             raise ValueError(f"Application must be APPLICATION_READY before approval (currently {cur})")
 
+        answers = proposed_answers or {}
         resume_bytes = Path(app.resume_path).read_bytes() if app.resume_path and Path(app.resume_path).exists() else b""
         snap = create_approval_snapshot(
             application_id=application_id,
@@ -482,10 +483,10 @@ def review_and_approve_application(
             job_url=app.apply_url,
             resume_bytes=resume_bytes,
             cover_letter_text=app.cover_letter_text or "",
-            proposed_answers=proposed_answers or {},
+            proposed_answers=answers,
             policy_version=POLICY_VERSION,
         )
-        db.save_approval_snapshot(snap)
+        db.save_approval_snapshot(snap, proposed_answers=answers)
         transition_application(
             db,
             application_id,
