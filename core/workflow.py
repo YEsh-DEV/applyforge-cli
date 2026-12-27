@@ -363,6 +363,11 @@ def verify_application(
         pdf_bytes_or_path=resolved_pdf,
         llm_verify_fn=llm_verify_fn,
     )
+    resume_sha = (
+        sha256_bytes(resolved_pdf.read_bytes())
+        if resolved_pdf is not None and resolved_pdf.exists()
+        else ""
+    )
     db.save_verification_report(
         application_id,
         passed=report.passed,
@@ -370,6 +375,7 @@ def verify_application(
         summary=report.summary,
         issues_json=json.dumps([i.model_dump(mode="json") for i in report.issues]),
         ats_report_json=report.ats_report.model_dump_json() if report.ats_report else None,
+        resume_sha256=resume_sha,
     )
     if report.passed and db.get_workflow_state(application_id) == ApplicationState.DOCUMENTS_GENERATED.value:
         transition_application(
