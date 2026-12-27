@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS applications (
     cover_letter_text TEXT,
     description_path TEXT,
     status TEXT NOT NULL DEFAULT 'applied',
+    workflow_state TEXT NOT NULL DEFAULT 'NEW',
     error_message TEXT,
     applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -153,6 +154,36 @@ CREATE TABLE IF NOT EXISTS portal_credentials (
     updated_at DATETIME
 );
 CREATE INDEX IF NOT EXISTS idx_pc_domain ON portal_credentials(domain);
+
+CREATE TABLE IF NOT EXISTS application_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER NOT NULL REFERENCES applications(id),
+    from_state TEXT NOT NULL,
+    to_state TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'system',
+    reason TEXT,
+    confirmation_evidence TEXT,
+    metadata_json TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_ae_app_id ON application_events(application_id);
+
+CREATE TABLE IF NOT EXISTS approval_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER NOT NULL REFERENCES applications(id),
+    employer TEXT NOT NULL,
+    job_title TEXT NOT NULL,
+    job_url TEXT NOT NULL,
+    resume_sha256 TEXT NOT NULL,
+    cover_letter_sha256 TEXT NOT NULL,
+    proposed_answers_sha256 TEXT NOT NULL,
+    policy_version TEXT NOT NULL,
+    snapshot_sha256 TEXT NOT NULL,
+    approval_status TEXT NOT NULL DEFAULT 'approved',
+    approved_at TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_as_app_id ON approval_snapshots(application_id);
 """
 
 
@@ -186,6 +217,10 @@ class Database:
         }
         if "description_path" not in columns:
             conn.execute("ALTER TABLE applications ADD COLUMN description_path TEXT")
+        if "workflow_state" not in columns:
+            conn.execute(
+                "ALTER TABLE applications ADD COLUMN workflow_state TEXT NOT NULL DEFAULT 'NEW'"
+            )
 
         # M1: Add reuse columns to resume_versions for existing DBs
         rv_columns = {
@@ -1534,3 +1569,134 @@ class Database:
                 "WHERE domain = ?",
                 (domain,),
             )
+
+    # ------------------------------------------------------------------
+    # State machine events & SHA-256 approval snapshots (Phase 1)
+    # ------------------------------------------------------------------
+
+    def get_workflow_state(self, application_id: int) -> str | None:
+        """Return the current workflow_state for *application_id*, or None if missing."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT workflow_state FROM applications WHERE id = ?",
+                (application_id,),
+            ).fetchone()
+            return str(row[0]) if row else None
+
+    def record_state_transition(
+        self,
+        *,
+        application_id: int,
+        from_state: str,
+        to_state: str,
+        actor: str = "system",
+        reason: str = "",
+        confirmation_evidence: str | None = None,
+        metadata_json: str | None = None,
+    ) -> int:
+        """Atomically persist an application_events row and update workflow_state."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO application_events (
+                    application_id, from_state, to_state, actor,
+                    reason, confirmation_evidence, metadata_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    application_id,
+                    from_state,
+                    to_state,
+                    actor,
+                    reason,
+                    confirmation_evidence,
+                    metadata_json,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE applications
+                SET workflow_state = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (to_state, application_id),
+            )
+            return cursor.lastrowid  # type: ignore[return-value]
+
+    def get_application_events(self, application_id: int) -> list[dict]:
+        """Return ordered workflow state transition events for *application_id*."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM application_events WHERE application_id = ? ORDER BY id ASC",
+                (application_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def save_approval_snapshot(self, snapshot) -> int:
+        """Persist an ApprovalSnapshot after superseding any prior approved snapshots."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE approval_snapshots
+                SET approval_status = 'superseded'
+                WHERE application_id = ? AND approval_status = 'approved'
+                """,
+                (snapshot.application_id,),
+            )
+            cursor = conn.execute(
+                """
+                INSERT INTO approval_snapshots (
+                    application_id, employer, job_title, job_url,
+                    resume_sha256, cover_letter_sha256, proposed_answers_sha256,
+                    policy_version, snapshot_sha256, approval_status, approved_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot.application_id,
+                    snapshot.employer,
+                    snapshot.job_title,
+                    snapshot.job_url,
+                    snapshot.resume_sha256,
+                    snapshot.cover_letter_sha256,
+                    snapshot.proposed_answers_sha256,
+                    snapshot.policy_version,
+                    snapshot.snapshot_sha256,
+                    snapshot.approval_status,
+                    snapshot.approved_at,
+                ),
+            )
+            return cursor.lastrowid  # type: ignore[return-value]
+
+    def get_latest_approval_snapshot(self, application_id: int):
+        """Fetch the most recent ApprovalSnapshot for *application_id*."""
+        from core.approval import ApprovalSnapshot
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT application_id, employer, job_title, job_url,
+                       resume_sha256, cover_letter_sha256, proposed_answers_sha256,
+                       policy_version, snapshot_sha256, approval_status, approved_at
+                FROM approval_snapshots
+                WHERE application_id = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (application_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return ApprovalSnapshot(**dict(row))
+
+    def invalidate_approval_snapshots(self, application_id: int) -> int:
+        """Mark all approved snapshots for *application_id* as invalidated."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE approval_snapshots
+                SET approval_status = 'invalidated'
+                WHERE application_id = ? AND approval_status = 'approved'
+                """,
+                (application_id,),
+            )
+            return cursor.rowcount

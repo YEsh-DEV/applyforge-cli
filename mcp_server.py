@@ -1,95 +1,47 @@
-"""Local MCP server exposing AutoApply tools to AGY CLI.
+"""Thin MCP server adapter exposing ApplyForge Core tools via STDIO.
 
-Allows AGY (as the primary CLI orchestrator) to inspect profile/experience
-data, search public ATS boards, check posting liveness, render AGY-authored
-LaTeX resumes & cover letters to PDF, answer screening questions, and track
-applications in SQLite — with zero web/Electron UI required.
+Business logic, LaTeX rendering, policy checks, and security validation live
+in ApplyForge Core (`core/`). This module provides strictly typed, narrowly
+scoped MCP tools with no secret leakage.
 """
 
 from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
-from pathlib import Path
-from types import SimpleNamespace
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from bot.search.base import RawJob
 from bot.search.web_ats import WebATSSearcher, fetch_job_from_url
-from config.settings import (
-    AppConfig,
-    BotConfig,
-    LLMConfig,
-    SearchCriteria,
-    UserProfile,
-    get_data_dir,
-    load_config,
-)
-from core.ai_engine import (
-    check_ai_available,
-    generate_documents,
-    read_all_experience_files,
-)
+from config.settings import get_data_dir
+from core.ai_engine import check_ai_available, generate_documents
 from core.filter import ScoredJob, score_job
-from core.latex_compiler import (
-    AVAILABLE_TEMPLATES,
-    build_cover_letter_context,
-    compile_latex,
-    markdown_to_resume_context,
-    render_cover_letter_fallback_pdf,
-    render_cover_letter_template,
-    render_template,
-)
 from core.liveness import check_job_liveness
+from core.package_builder import (
+    get_default_config,
+    get_non_secret_context,
+    get_profile_dirs,
+    render_latex_package,
+)
+from core.policy import evaluate_portal_policy
 from core.qa_engine import answer_screening_question
-from core.resume_renderer import render_resume_to_pdf
+from core.security_guard import wrap_untrusted_content
 from db.database import Database
 
 mcp = MCPServer(
     name="autoapply_mcp",
-    title="AutoApply Job Copilot",
+    title="ApplyForge Job Copilot",
     description=(
-        "CLI-first job search, liveness check, LaTeX resume/cover-letter "
-        "rendering, Q&A, and SQLite application tracking."
+        "Thin MCP adapter over ApplyForge Core: context lookup, public ATS "
+        "search, liveness, policy evaluation, LaTeX rendering, Q&A, and SQLite tracking."
     ),
 )
 
 
 def _get_db() -> Database:
     return Database(get_data_dir() / "autoapply.db")
-
-
-def _default_config() -> AppConfig:
-    cfg = load_config()
-    if cfg is not None:
-        return cfg
-    return AppConfig(
-        profile=UserProfile(
-            first_name="Applicant",
-            last_name="",
-            email="applicant@example.com",
-            phone="",
-            city="",
-            state="",
-            bio="",
-        ),
-        search_criteria=SearchCriteria(job_titles=[], locations=[]),
-        bot=BotConfig(),
-        llm=LLMConfig(),
-    )
-
-
-def _profile_dirs() -> tuple[Path, Path, Path]:
-    base = get_data_dir() / "profile"
-    exp = base / "experiences"
-    res = base / "resumes"
-    cl = base / "cover_letters"
-    for d in (exp, res, cl):
-        d.mkdir(parents=True, exist_ok=True)
-    return exp, res, cl
 
 
 @mcp.tool(
@@ -103,31 +55,32 @@ def _profile_dirs() -> tuple[Path, Path, Path]:
     ),
 )
 def job_get_context() -> str:
-    """Return non-secret user profile, search criteria, and experience notes.
+    """Return non-secret user profile, search criteria, and experience notes."""
+    return json.dumps(get_non_secret_context(get_data_dir()), indent=2)
 
-    Use this first so AGY can tailor resumes, cover letters, and form answers
-    directly from the user's real experience without inventing facts.
-    """
-    cfg = _default_config()
-    exp_dir, _, _ = _profile_dirs()
-    exp_text = read_all_experience_files(exp_dir)
-    payload = {
-        "configured": load_config() is not None,
-        "profile": {
-            "full_name": cfg.profile.full_name,
-            "email": cfg.profile.email,
-            "phone": cfg.profile.phone_full,
-            "location": cfg.profile.location,
-            "linkedin_url": cfg.profile.linkedin_url,
-            "portfolio_url": cfg.profile.portfolio_url,
-            "bio": cfg.profile.bio,
-            "screening_answers": cfg.profile.screening_answers,
-        },
-        "search_criteria": cfg.search_criteria.model_dump(),
-        "latex_template": cfg.latex.template,
-        "experience_notes": exp_text,
-    }
-    return json.dumps(payload, indent=2)
+
+@mcp.tool(
+    name="job_check_policy",
+    annotations=ToolAnnotations(
+        title="Check Portal Automation Policy",
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    ),
+)
+def job_check_policy(
+    url: str,
+    platform: str = "",
+    site_terms_verified: bool = False,
+) -> str:
+    """Evaluate deterministic ApplicationPolicy rules for a target portal URL."""
+    decision = evaluate_portal_policy(
+        url,
+        platform or None,
+        site_terms_verified=site_terms_verified,
+    )
+    return json.dumps(decision.model_dump(mode="json"), indent=2)
 
 
 @mcp.tool(
@@ -148,17 +101,8 @@ def job_search_public_ats(
     max_results: int = 20,
     save_to_db: bool = True,
 ) -> str:
-    """Search public Greenhouse, Lever, and Ashby boards via official JSON APIs.
-
-    Args:
-        boards: List like ["greenhouse:stripe", "lever:netflix", "ashby:linear"].
-        titles: Optional job title filters.
-        locations: Optional location filters.
-        remote_only: Filter to remote postings only.
-        max_results: Max matching postings to return.
-        save_to_db: Save passing matches to SQLite as 'discovered'.
-    """
-    cfg = _default_config()
+    """Search public Greenhouse, Lever, and Ashby boards via official JSON APIs."""
+    cfg = get_default_config()
     db = _get_db()
     criteria = cfg.search_criteria.model_copy()
     criteria.ats_boards = boards
@@ -217,13 +161,10 @@ def job_search_public_ats(
     ),
 )
 def job_fetch_url(url: str) -> str:
-    """Fetch job details from a public ATS or accessible career page.
-
-    If gated by login, CAPTCHA, or Cloudflare, reports the block cleanly
-    without attempting to bypass security controls.
-    """
+    """Fetch a public posting and isolate external text as untrusted data."""
     try:
         raw = fetch_job_from_url(url)
+        isolated = wrap_untrusted_content(url, raw.description)
         return json.dumps({
             "blocked": False,
             "title": raw.title,
@@ -232,7 +173,8 @@ def job_fetch_url(url: str) -> str:
             "platform": raw.platform,
             "external_id": raw.external_id,
             "apply_url": raw.apply_url,
-            "description": raw.description,
+            "injection_detected": isolated.injection_detected,
+            "description": isolated.wrapped_text,
         }, indent=2)
     except Exception as exc:
         return json.dumps({
@@ -270,7 +212,7 @@ def job_check_liveness(url: str) -> str:
 @mcp.tool(
     name="job_render_latex_package",
     annotations=ToolAnnotations(
-        title="Render AGY-Authored LaTeX Resume and Cover Letter",
+        title="Render Tailored LaTeX Resume and Cover Letter",
         read_only_hint=False,
         destructive_hint=False,
         idempotent_hint=False,
@@ -285,78 +227,20 @@ def job_render_latex_package(
     template: str = "classic",
     job_id: int | None = None,
 ) -> str:
-    """Render AGY-authored resume Markdown and cover letter into .tex and .pdf files.
-
-    Use this in AGY Brain Mode (0 external LLM API cost) after AGY writes
-    the tailored Markdown resume and cover letter text.
-    """
-    if template not in AVAILABLE_TEMPLATES:
-        return json.dumps({"error": f"Unknown template '{template}'. Choose from {AVAILABLE_TEMPLATES}"})
-
-    cfg = _default_config()
-    _, res_dir, cl_dir = _profile_dirs()
-    safe_company = "".join(c if c.isalnum() or c in "-_" else "-" for c in company.lower()).strip("-") or "company"
-    date_str = datetime.now().strftime("%Y-%m-%d")
-    slug = f"{job_id or uuid.uuid4().hex[:8]}_{safe_company}_{date_str}"
-
-    # Resume .md + .tex + .pdf
-    resume_md_path = res_dir / f"{slug}.md"
-    resume_tex_path = res_dir / f"{slug}.tex"
-    resume_pdf_path = res_dir / f"{slug}.pdf"
-    resume_md_path.write_text(resume_markdown, encoding="utf-8")
-
-    resume_ctx = markdown_to_resume_context(resume_markdown, cfg.profile)
-    resume_tex = render_template(template, resume_ctx)
-    resume_tex_path.write_text(resume_tex, encoding="utf-8")
-
-    pdf_bytes = compile_latex(resume_tex)
-    resume_compiler = "latex"
-    if pdf_bytes:
-        resume_pdf_path.write_bytes(pdf_bytes)
-    else:
-        resume_compiler = "reportlab_fallback"
-        render_resume_to_pdf(resume_markdown, resume_pdf_path)
-
-    result: dict = {
-        "resume_md_path": str(resume_md_path),
-        "resume_tex_path": str(resume_tex_path),
-        "resume_pdf_path": str(resume_pdf_path),
-        "resume_pdf_compiler": resume_compiler,
-    }
-
-    if cover_letter_text.strip():
-        cl_txt_path = cl_dir / f"{slug}.txt"
-        cl_tex_path = cl_dir / f"{slug}.tex"
-        cl_pdf_path = cl_dir / f"{slug}.pdf"
-        cl_txt_path.write_text(cover_letter_text, encoding="utf-8")
-
-        cl_ctx = build_cover_letter_context(
-            cover_letter_text, cfg.profile, job_title=job_title, company=company
+    """Render tailored Markdown resume and cover letter into .tex and .pdf files."""
+    try:
+        result = render_latex_package(
+            company=company,
+            job_title=job_title,
+            resume_markdown=resume_markdown,
+            cover_letter_text=cover_letter_text,
+            template=template,
+            job_id=job_id,
+            data_dir=get_data_dir(),
         )
-        cl_tex = render_cover_letter_template(template, cl_ctx)
-        cl_tex_path.write_text(cl_tex, encoding="utf-8")
-
-        cl_pdf_bytes = compile_latex(cl_tex)
-        cl_compiler = "latex"
-        if cl_pdf_bytes:
-            cl_pdf_path.write_bytes(cl_pdf_bytes)
-        else:
-            cl_compiler = "reportlab_fallback"
-            render_cover_letter_fallback_pdf(
-                cover_letter_text,
-                cl_pdf_path,
-                profile=cfg.profile,
-                job_title=job_title,
-                company=company,
-            )
-        result.update({
-            "cover_letter_txt_path": str(cl_txt_path),
-            "cover_letter_tex_path": str(cl_tex_path),
-            "cover_letter_pdf_path": str(cl_pdf_path),
-            "cover_letter_pdf_compiler": cl_compiler,
-        })
-
-    return json.dumps(result, indent=2)
+        return json.dumps(result, indent=2)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
 
 
 @mcp.tool(
@@ -376,13 +260,13 @@ def job_tailor_with_api(
     template: str = "classic",
     skip_cover_letter: bool = False,
 ) -> str:
-    """Generate tailored LaTeX+PDF resume and cover letter using NVIDIA/Gemini APIs."""
-    cfg = _default_config()
+    """Generate tailored LaTeX+PDF resume and cover letter using configured fallback APIs."""
+    cfg = get_default_config()
     if not check_ai_available(cfg.llm):
         return json.dumps({
-            "error": "No external LLM API key configured. Use job_render_latex_package directly or set NVIDIA_API_KEY / GEMINI_API_KEY."
+            "error": "No external LLM API key configured. Use job_render_latex_package directly."
         })
-    exp_dir, res_dir, cl_dir = _profile_dirs()
+    exp_dir, res_dir, cl_dir = get_profile_dirs(get_data_dir())
     raw = RawJob(
         title=job_title,
         company=company,
@@ -423,9 +307,9 @@ def job_tailor_with_api(
     ),
 )
 def job_answer_question(question: str, job_title: str = "", company: str = "") -> str:
-    """Answer an application form question using profile data and optional LLM."""
-    cfg = _default_config()
-    exp_dir, _, _ = _profile_dirs()
+    """Answer an application form question using profile data and optional fallback."""
+    cfg = get_default_config()
+    exp_dir, _, _ = get_profile_dirs(get_data_dir())
     ans = answer_screening_question(
         question=question,
         profile=cfg.profile,
@@ -514,12 +398,8 @@ def job_list_applications(
     return json.dumps([r.model_dump() for r in rows], indent=2)
 
 
-# Keep SimpleNamespace referenced cleanly if needed for future extensions
-_ = SimpleNamespace
-
-
 def main() -> None:
-    """Run the AutoApply MCP server over stdio."""
+    """Run the ApplyForge MCP server over STDIO."""
     mcp.run(transport="stdio")
 
 
