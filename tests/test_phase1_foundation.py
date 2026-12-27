@@ -12,7 +12,7 @@ from click.testing import CliRunner
 
 import cli
 import mcp_server
-from core.approval import create_approval_snapshot, verify_approval_snapshot
+from core.approval import create_approval_snapshot, sha256_bytes, verify_approval_snapshot
 from core.policy import (
     DEFAULT_POLICY,
     POLICY_VERSION,
@@ -448,6 +448,14 @@ class TestSubmissionControllerAndLegacyBoundary:
         pdf = b"%PDF-1.4 verified"
         cl = "Tailored cover letter"
         answers = {"graduation_year": "2028"}
+        db.save_verification_report(
+            app_id,
+            passed=True,
+            deterministic_passed=True,
+            summary="Verified",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(pdf),
+        )
         snap = create_approval_snapshot(
             application_id=app_id,
             employer="Acme Corp",
@@ -517,6 +525,14 @@ class TestSubmissionControllerAndLegacyBoundary:
             transition_application(db, app_id, st, actor="test")
 
         pdf = b"%PDF-1.4"
+        db.save_verification_report(
+            app_id,
+            passed=True,
+            deterministic_passed=True,
+            summary="Verified",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(pdf),
+        )
         snap = create_approval_snapshot(
             application_id=app_id,
             employer="Acme Corp",
