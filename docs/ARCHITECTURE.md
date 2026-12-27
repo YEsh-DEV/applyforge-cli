@@ -1,4 +1,4 @@
-# ApplyForge Architecture (Phase 1)
+# ApplyForge Architecture (Phases 1–5)
 
 ApplyForge is organized into four cleanly separated layers so business rules, security invariants, and state transitions never depend on a specific LLM client or UI.
 
@@ -15,20 +15,29 @@ ApplyForge is organized into four cleanly separated layers so business rules, se
 | 3. Adapters (Thin Interfaces — Zero Business Logic)               |
 |    - ApplyForge CLI (cli.py)                                      |
 |    - ApplyForge MCP (mcp_server.py: STDIO now, HTTP planned)      |
+|    - Providers (providers/manual_handoff.py)                      |
 +-------------------------------------------------------------------+
-| 2. Deterministic Policy, Security & State Layer (ApplyForge Core) |
-|    - core/policy.py          (Portal rules & submission gate)     |
-|    - core/approval.py        (SHA-256 immutable approval binding) |
-|    - core/state_machine.py   (Strict legal transitions + events)  |
-|    - core/security_guard.py  (Secret blocklist, PII redaction,    |
-|                               untrusted-input isolation)          |
-|    - core/schemas.py         (Profile, FactBank, AnswerMemory)    |
+| 2. Deterministic Policy, Security & Workflow Layer (ApplyForge Core)
+|    - core/contracts.py             (Shared Phase 2-5 schemas)     |
+|    - core/policy.py                (Portal rules & gate)          |
+|    - core/approval.py              (SHA-256 immutable snapshots)  |
+|    - core/state_machine.py         (Strict transitions + events)  |
+|    - core/submission_controller.py (Central execution boundary)   |
+|    - core/workflow.py              (Shared CLI/MCP orchestrator)  |
+|    - core/security_guard.py        (Secret blocklist, redaction,  |
+|                                     untrusted-input isolation)    |
+|    - core/schemas.py               (Profile, FactBank, Answers)   |
 +-------------------------------------------------------------------+
-| 1. Core Domain & Persistence (ApplyForge Core)                    |
-|    - core/package_builder.py, core/latex_compiler.py,             |
-|      core/liveness.py, core/qa_engine.py, core/filter.py,         |
-|      core/ai_engine.py (optional batch LLM fallback)              |
-|    - db/database.py (SQLite WAL + migrations)                     |
+| 1. Intelligence, Verification & Persistence (ApplyForge Core)     |
+|    - Phase 2: core/fit_gate.py, core/dedup.py, core/scam_detector.py
+|    - Phase 3: core/fact_bank.py, core/claim_provenance.py,        |
+|               core/package_builder.py, core/latex_compiler.py     |
+|    - Phase 4: core/verifier.py, core/ats_validation.py            |
+|    - Phase 5: core/researcher.py, core/form_schema.py,            |
+|               core/answer_memory.py                               |
+|    - Shared:  core/liveness.py, core/qa_engine.py, core/filter.py,|
+|               core/ai_engine.py (optional batch LLM fallback)     |
+|    - Persistence: db/database.py (SQLite WAL + migrations)        |
 +-------------------------------------------------------------------+
 ```
 

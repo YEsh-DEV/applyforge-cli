@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS applications (
     description_path TEXT,
     status TEXT NOT NULL DEFAULT 'applied',
     workflow_state TEXT NOT NULL DEFAULT 'NEW',
+    requisition_id TEXT,
+    resume_sha256 TEXT,
+    fit_decision TEXT,
+    scam_status TEXT,
     error_message TEXT,
     applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -184,6 +188,27 @@ CREATE TABLE IF NOT EXISTS approval_snapshots (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_as_app_id ON approval_snapshots(application_id);
+
+CREATE TABLE IF NOT EXISTS verification_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER NOT NULL REFERENCES applications(id),
+    passed INTEGER NOT NULL,
+    deterministic_passed INTEGER NOT NULL,
+    summary TEXT,
+    issues_json TEXT,
+    ats_report_json TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_vr_app_id ON verification_reports(application_id);
+
+CREATE TABLE IF NOT EXISTS company_research (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company TEXT NOT NULL,
+    official_domain TEXT,
+    report_json TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_cr_company ON company_research(company);
 """
 
 
@@ -221,6 +246,9 @@ class Database:
             conn.execute(
                 "ALTER TABLE applications ADD COLUMN workflow_state TEXT NOT NULL DEFAULT 'NEW'"
             )
+        for col_name in ("requisition_id", "resume_sha256", "fit_decision", "scam_status"):
+            if col_name not in columns:
+                conn.execute(f"ALTER TABLE applications ADD COLUMN {col_name} TEXT")
 
         # M1: Add reuse columns to resume_versions for existing DBs
         rv_columns = {
@@ -1700,3 +1728,129 @@ class Database:
                 (application_id,),
             )
             return cursor.rowcount
+
+    # ------------------------------------------------------------------
+    # Verification reports, company research & workflow metadata (Phases 2-5)
+    # ------------------------------------------------------------------
+
+    def update_application_metadata(
+        self,
+        application_id: int,
+        *,
+        match_score: int | None = None,
+        resume_path: str | None = None,
+        cover_letter_path: str | None = None,
+        cover_letter_text: str | None = None,
+        requisition_id: str | None = None,
+        resume_sha256: str | None = None,
+        fit_decision: str | None = None,
+        scam_status: str | None = None,
+    ) -> None:
+        """Update selective workflow columns on an application row."""
+        updates: list[str] = []
+        params: list = []
+        fields = {
+            "match_score": match_score,
+            "resume_path": resume_path,
+            "cover_letter_path": cover_letter_path,
+            "cover_letter_text": cover_letter_text,
+            "requisition_id": requisition_id,
+            "resume_sha256": resume_sha256,
+            "fit_decision": fit_decision,
+            "scam_status": scam_status,
+        }
+        for col, val in fields.items():
+            if val is not None:
+                updates.append(f"{col} = ?")
+                params.append(val)
+        if not updates:
+            return
+        updates.append("updated_at = CURRENT_TIMESTAMP")
+        params.append(application_id)
+        with self._connect() as conn:
+            conn.execute(
+                f"UPDATE applications SET {', '.join(updates)} WHERE id = ?",
+                params,
+            )
+
+    def get_known_job_identities(self, limit: int = 500) -> list[tuple[int, dict]]:
+        """Return (application_id, identity_fields) pairs for deduplication."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, company, job_title, location, apply_url, requisition_id, external_id
+                FROM applications
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [(int(r["id"]), dict(r)) for r in rows]
+
+    def save_verification_report(
+        self,
+        application_id: int,
+        *,
+        passed: bool,
+        deterministic_passed: bool,
+        summary: str,
+        issues_json: str,
+        ats_report_json: str | None = None,
+    ) -> int:
+        """Persist a verification report for *application_id*."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO verification_reports (
+                    application_id, passed, deterministic_passed,
+                    summary, issues_json, ats_report_json
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    application_id,
+                    1 if passed else 0,
+                    1 if deterministic_passed else 0,
+                    summary,
+                    issues_json,
+                    ats_report_json,
+                ),
+            )
+            return cursor.lastrowid  # type: ignore[return-value]
+
+    def get_latest_verification_report(self, application_id: int) -> dict | None:
+        """Fetch the latest verification report dict for *application_id*."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM verification_reports WHERE application_id = ? ORDER BY id DESC LIMIT 1",
+                (application_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            d = dict(row)
+            d["passed"] = bool(d["passed"])
+            d["deterministic_passed"] = bool(d["deterministic_passed"])
+            return d
+
+    def save_company_research(
+        self,
+        *,
+        company: str,
+        official_domain: str,
+        report_json: str,
+    ) -> int:
+        """Persist a structured company research report."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO company_research (company, official_domain, report_json) VALUES (?, ?, ?)",
+                (company, official_domain, report_json),
+            )
+            return cursor.lastrowid  # type: ignore[return-value]
+
+    def get_company_research(self, company: str) -> dict | None:
+        """Return most recent persisted research for *company*, if any."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM company_research WHERE LOWER(company) = LOWER(?) ORDER BY id DESC LIMIT 1",
+                (company,),
+            ).fetchone()
+            return dict(row) if row else None

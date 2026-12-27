@@ -689,7 +689,7 @@ def apply_cmd(job_id: int | None, mode: str, max_apply: int, site_terms_verified
 @click.option("--platform", default=None, help="Filter by platform.")
 @click.option("--limit", type=int, default=25, show_default=True)
 def history(status: str | None, platform: str | None, limit: int) -> None:
-    """List tracked jobs and application statuses from SQLite."""
+    """List tracked jobs, statuses, and workflow states from SQLite."""
     db = _get_db()
     rows = db.get_all_applications(status=status, platform=platform, limit=limit)
     table = Table(title="Application History")
@@ -697,6 +697,7 @@ def history(status: str | None, platform: str | None, limit: int) -> None:
     table.add_column("Platform")
     table.add_column("Score", justify="right")
     table.add_column("Status")
+    table.add_column("Workflow")
     table.add_column("Title")
     table.add_column("Company")
     for app in rows:
@@ -705,8 +706,9 @@ def history(status: str | None, platform: str | None, limit: int) -> None:
             app.platform,
             str(app.match_score),
             app.status,
-            app.job_title[:38],
-            app.company[:24],
+            app.workflow_state,
+            app.job_title[:34],
+            app.company[:22],
         )
     console.print(table)
 
@@ -808,6 +810,176 @@ def render_latex_cmd(
         job_id=job_id,
         data_dir=get_data_dir(),
     )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("analyze")
+@click.option("--url", required=True, help="Job posting URL.")
+@click.option("--title", default="", help="Job title.")
+@click.option("--company", default="", help="Company name.")
+@click.option("--location", default="", help="Location.")
+@click.option("--jd-file", type=click.Path(exists=True, path_type=Path), default=None)
+@click.option("--requisition-id", default="", help="Optional requisition ID.")
+def analyze_cmd(
+    url: str,
+    title: str,
+    company: str,
+    location: str,
+    jd_file: Path | None,
+    requisition_id: str,
+) -> None:
+    """Analyze a job URL/JD (liveness, policy, dedup, scam) and persist ANALYZED."""
+    import json
+
+    from core.workflow import analyze_posting
+
+    desc = jd_file.read_text(encoding="utf-8") if jd_file else ""
+    out = analyze_posting(
+        _get_db(),
+        url=url,
+        title=title,
+        company=company,
+        description=desc,
+        location=location,
+        requisition_id=requisition_id,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("score")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--jd-file", type=click.Path(exists=True, path_type=Path), default=None)
+@click.option("--min-score", type=int, default=None)
+def score_cmd(job_id: int, jd_file: Path | None, min_score: int | None) -> None:
+    """Run two-stage Fit Gate on an analyzed job."""
+    import json
+
+    from core.workflow import _resolve_user_paths, score_application
+
+    job_payload = {"description": jd_file.read_text(encoding="utf-8")} if jd_file else None
+    profile_path, facts_dir, _ = _resolve_user_paths(get_data_dir())
+    out = score_application(
+        _get_db(),
+        job_id,
+        job_payload=job_payload,
+        profile_path=profile_path,
+        facts_dir=facts_dir,
+        min_score=min_score,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("research")
+@click.option("--company", required=True, help="Employer name.")
+@click.option("--domain", default="", help="Official domain.")
+@click.option("--role", default="", help="Target role.")
+@click.option("--fetch-live", is_flag=True, help="Fetch official about/careers pages.")
+def research_cmd(company: str, domain: str, role: str, fetch_live: bool) -> None:
+    """Run source-tiered company research and draft referral notes."""
+    import json
+
+    from core.workflow import research_employer
+
+    out = research_employer(
+        _get_db(),
+        company=company,
+        official_domain=domain,
+        target_role=role,
+        fetch_live=fetch_live,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("prepare")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--resume-md", type=click.Path(exists=True, path_type=Path), required=True)
+@click.option("--cover-letter-file", type=click.Path(exists=True, path_type=Path), default=None)
+@click.option("--template", type=click.Choice(AVAILABLE_TEMPLATES), default="classic")
+def prepare_cmd(
+    job_id: int,
+    resume_md: Path,
+    cover_letter_file: Path | None,
+    template: str,
+) -> None:
+    """Prepare verified LaTeX/PDF package and advance to DOCUMENTS_GENERATED."""
+    import json
+
+    from core.workflow import _resolve_user_paths, prepare_application_package
+
+    _, facts_dir, _ = _resolve_user_paths(get_data_dir())
+    cl_text = cover_letter_file.read_text(encoding="utf-8") if cover_letter_file else ""
+    out = prepare_application_package(
+        _get_db(),
+        job_id,
+        resume_markdown=resume_md.read_text(encoding="utf-8"),
+        cover_letter_text=cl_text,
+        template=template,
+        facts_dir=facts_dir,
+        data_dir=get_data_dir(),
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("verify")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--resume-md", type=click.Path(exists=True, path_type=Path), required=True)
+def verify_cmd(job_id: int, resume_md: Path) -> None:
+    """Run offline deterministic verification and ATS PDF check."""
+    import json
+
+    from core.contracts import DocumentBuildMetadata, TailoredDocumentBundle
+    from core.workflow import _resolve_user_paths, verify_application
+
+    profile_path, facts_dir, answer_memory_path = _resolve_user_paths(get_data_dir())
+    md_text = resume_md.read_text(encoding="utf-8")
+    bundle = TailoredDocumentBundle(
+        resume_markdown=md_text,
+        metadata=DocumentBuildMetadata(),
+    )
+    out = verify_application(
+        _get_db(),
+        job_id,
+        bundle=bundle,
+        facts_dir=facts_dir,
+        profile_path=profile_path,
+        answer_memory_path=answer_memory_path,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("form")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--fields-json", type=click.Path(exists=True, path_type=Path), required=True)
+@click.option("--site-terms-verified", is_flag=True)
+def form_cmd(job_id: int, fields_json: Path, site_terms_verified: bool) -> None:
+    """Classify form fields and produce canonical answer/handoff plan."""
+    import json
+
+    from core.workflow import _resolve_user_paths, inspect_application_form
+
+    profile_path, _, answer_memory_path = _resolve_user_paths(get_data_dir())
+    raw_fields = json.loads(fields_json.read_text(encoding="utf-8"))
+    out = inspect_application_form(
+        _get_db(),
+        job_id,
+        raw_fields=raw_fields,
+        profile_path=profile_path,
+        answer_memory_path=answer_memory_path,
+        site_terms_verified=site_terms_verified,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("review")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--approve", is_flag=True, help="Grant explicit SHA-256 submission approval.")
+def review_cmd(job_id: int, approve: bool) -> None:
+    """Review application package and optionally record SHA-256 approval snapshot."""
+    import json
+
+    from core.workflow import review_and_approve_application
+
+    out = review_and_approve_application(_get_db(), job_id, approve=approve)
     click.echo(json.dumps(out, indent=2))
 
 

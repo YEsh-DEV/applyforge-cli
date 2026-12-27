@@ -8,7 +8,8 @@ This document defines the strict boundary between **System Layer** files (versio
 
 Managed in Git and safe to share or update across environments:
 
-- `core/` — Provider-agnostic application engine (`policy.py`, `state_machine.py`, `approval.py`, `security_guard.py`, `schemas.py`, `latex_compiler.py`, `liveness.py`, `qa_engine.py`, `package_builder.py`, `filter.py`, `ai_engine.py`)
+- `core/` — Provider-agnostic application engine (`contracts.py`, `policy.py`, `state_machine.py`, `approval.py`, `security_guard.py`, `schemas.py`, `submission_controller.py`, `workflow.py`, `fit_gate.py`, `dedup.py`, `scam_detector.py`, `fact_bank.py`, `claim_provenance.py`, `verifier.py`, `ats_validation.py`, `researcher.py`, `form_schema.py`, `answer_memory.py`, `latex_compiler.py`, `liveness.py`, `qa_engine.py`, `package_builder.py`, `filter.py`, `ai_engine.py`)
+- `providers/` — Constrained form/handoff providers (`manual_handoff.py`)
 - `db/` — SQLite schema, migrations, and typed persistence models
 - `config/` — Pydantic configuration models (never containing raw secrets)
 - `cli.py` — Thin CLI adapter (`autoapply`)
@@ -29,8 +30,8 @@ Never committed to version control, never overwritten by system updates, and nev
 | `profile/profile.yaml` | Candidate identity, education, target preferences | Personal data (no passwords or gov IDs) |
 | `profile/facts/*.yaml` | Evidence-backed facts (`education`, `experience`, `projects`, `skills`, `achievements`) | Personal career data |
 | `profile/answer-memory.yaml` | Approved answers to previously seen application questions | Personal form answers |
-| `data/` & `~/.autoapply/*.db` | SQLite databases (`applications`, `application_events`, `approval_snapshots`) | Local tracking & audit trail |
-| `applications/` & `~/.autoapply/profile/` | Generated `.md`, `.tex`, `.pdf` resumes and cover letters | Generated artifacts |
+| `data/` & `~/.autoapply/*.db` | SQLite databases (`applications`, `application_events`, `approval_snapshots`, `verification_reports`, `company_research`) | Local tracking & audit trail |
+| `applications/` & `~/.autoapply/profile/` | Generated `.md`, `.tex`, `.pdf` resumes, cover letters, and `.bundle.json` provenance sidecars | Generated artifacts |
 | `~/.autoapply/browser_profile/` | Persistent Playwright session cookies/login state | Sensitive session state |
 | `OS Keyring` / `.env` | API keys (`NVIDIA_API_KEY`, `GEMINI_API_KEY`) | Secrets (never stored in YAML or DB) |
 
