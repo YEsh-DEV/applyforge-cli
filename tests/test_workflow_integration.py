@@ -11,7 +11,7 @@ from click.testing import CliRunner
 
 import cli
 import mcp_server
-from core.approval import ApprovalSnapshot
+from core.approval import ApprovalSnapshot, sha256_bytes
 from core.policy import POLICY_VERSION
 from core.state_machine import ApplicationState
 from core.submission_controller import execute_controlled_submission
@@ -143,6 +143,11 @@ def test_full_end_to_end_cli_and_mcp_workflow(tmp_path, monkeypatch):
     db = Database(tmp_path / "autoapply.db")
     snap = ApprovalSnapshot(**rev_data["approval_snapshot"])
     pdf_bytes = Path(prep_data["paths"]["resume_pdf_path"]).read_bytes()
+    persisted_ver = db.get_latest_verification_report(app_id)
+    assert persisted_ver is not None
+    assert persisted_ver["passed"] is True
+    assert persisted_ver["deterministic_passed"] is True
+    assert persisted_ver["resume_sha256"] == sha256_bytes(pdf_bytes)
     sub = execute_controlled_submission(
         db=db,
         application_id=app_id,

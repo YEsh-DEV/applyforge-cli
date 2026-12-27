@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -11,17 +12,24 @@ from click.testing import CliRunner
 
 import cli
 import mcp_server
+from bot.apply.greenhouse import GreenhouseApplier
+from bot.apply.linkedin import LinkedInApplier
 from bot.bot import _apply_to_job
+from bot.search.base import RawJob
 from config.settings import AppConfig, BotConfig, LLMConfig, SearchCriteria, UserProfile
-from core.approval import create_approval_snapshot
+from core.approval import create_approval_snapshot, sha256_bytes
 from core.contracts import AnswerState, VerificationReport
 from core.filter import ScoredJob
 from core.form_schema import build_form_plan
 from core.liveness import OPEN, LivenessResult
 from core.policy import POLICY_VERSION, ApplicationPolicy, PortalAction
 from core.schemas import AnswerEntry, AnswerMemoryDocument
+from core.security_guard import SecurityViolationError
 from core.state_machine import ApplicationState, transition_application
-from core.submission_controller import execute_controlled_submission
+from core.submission_controller import (
+    authorized_submission_context,
+    execute_controlled_submission,
+)
 from db.database import Database
 
 
@@ -245,6 +253,14 @@ class TestAllSubmissionEntryPoints:
         db = Database(tmp_path / "autoapply.db")
         url = "https://boards.greenhouse.io/acme/jobs/888"
         app_id = _seed_ready_app(db, url=url, platform="greenhouse", resume_path=str(resume_file))
+        db.save_verification_report(
+            app_id,
+            passed=True,
+            deterministic_passed=True,
+            summary="Verified",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(resume_bytes),
+        )
         snap = create_approval_snapshot(
             application_id=app_id,
             employer="Acme Corp",
@@ -434,6 +450,14 @@ class TestApprovalSnapshotIntegrityAndReplay:
         answers = {"graduation_year": "2028"}
         pol_v1 = ApplicationPolicy(policy_version=POLICY_VERSION)
 
+        db.save_verification_report(
+            app_id,
+            passed=True,
+            deterministic_passed=True,
+            summary="Verified",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(pdf),
+        )
         snap = create_approval_snapshot(
             application_id=app_id,
             employer="Acme Corp",
@@ -510,6 +534,14 @@ class TestApprovalSnapshotIntegrityAndReplay:
         # 4. Cross-application replay (app_1 snapshot used for app_2)
         app_id_2 = _seed_ready_app(
             db, external_id="ext-506", url="https://boards.greenhouse.io/acme/jobs/506"
+        )
+        db.save_verification_report(
+            app_id_2,
+            passed=True,
+            deterministic_passed=True,
+            summary="Verified",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(pdf),
         )
         r_cross = execute_controlled_submission(
             db=db,
@@ -615,6 +647,14 @@ class TestSubmissionUncertainty:
         app_id = _seed_ready_app(db, url=url)
         pdf = b"%PDF-1.4 submit test"
         cl = "Cover letter body"
+        db.save_verification_report(
+            app_id,
+            passed=True,
+            deterministic_passed=True,
+            summary="Verified",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(pdf),
+        )
         snap = create_approval_snapshot(
             application_id=app_id,
             employer="Acme Corp",
@@ -738,3 +778,511 @@ class TestFormSafetyControls:
         assert by_id["q_unknown"].state == AnswerState.UNKNOWN
         assert by_id["q_unknown"].proposed_value is None
         assert by_id["q_unknown"].requires_user_confirmation is True
+
+
+# ===========================================================================
+# Final Security Boundary Hardening (Sections 1-3)
+# ===========================================================================
+
+
+class TestSecurityBoundaryHardening:
+    def test_missing_verification_report_fails_closed(self, tmp_path):
+        db = Database(tmp_path / "no_ver.db")
+        url = "https://boards.greenhouse.io/acme/jobs/111"
+        app_id = _seed_ready_app(db, url=url)
+        pdf = b"%PDF-1.4 sample"
+        cl = "Cover letter body"
+        snap = create_approval_snapshot(
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="ML Intern",
+            job_url=url,
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers={},
+            policy_version=POLICY_VERSION,
+        )
+        db.save_approval_snapshot(snap)
+        called = False
+
+        def _submit() -> tuple[bool, str]:
+            nonlocal called
+            called = True
+            return True, "ok"
+
+        res = execute_controlled_submission(
+            db=db,
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="ML Intern",
+            job_url=url,
+            platform="greenhouse",
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers={},
+            snapshot=snap,
+            human_approved=True,
+            verification_report=None,
+            submit_fn=_submit,
+            site_terms_verified=True,
+        )
+        assert res.permitted is False
+        assert res.submitted is False
+        assert "no persisted verification report" in res.reason.lower()
+        assert called is False
+
+    @pytest.mark.parametrize(
+        ("persisted_passed", "persisted_det", "runtime_report"),
+        [
+            (True, False, None),
+            (False, True, None),
+            (True, True, VerificationReport(passed=True, deterministic_passed=False)),
+        ],
+    )
+    def test_failed_verification_report_fails_closed(
+        self, tmp_path, persisted_passed, persisted_det, runtime_report
+    ):
+        db = Database(tmp_path / "fail_ver.db")
+        url = "https://boards.greenhouse.io/acme/jobs/112"
+        app_id = _seed_ready_app(db, url=url)
+        pdf = b"%PDF-1.4 sample"
+        cl = "Cover letter body"
+        db.save_verification_report(
+            app_id,
+            passed=persisted_passed,
+            deterministic_passed=persisted_det,
+            summary="Deterministic check failed",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(pdf),
+        )
+        snap = create_approval_snapshot(
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="ML Intern",
+            job_url=url,
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers={},
+            policy_version=POLICY_VERSION,
+        )
+        db.save_approval_snapshot(snap)
+
+        res = execute_controlled_submission(
+            db=db,
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="ML Intern",
+            job_url=url,
+            platform="greenhouse",
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers={},
+            snapshot=snap,
+            human_approved=True,
+            verification_report=runtime_report,
+            submit_fn=lambda: (True, "ok"),
+            site_terms_verified=True,
+        )
+        assert res.permitted is False
+        assert res.submitted is False
+        assert "verification failed" in res.reason.lower()
+
+    def test_stale_verification_after_regeneration_fails_closed(self, tmp_path):
+        db = Database(tmp_path / "stale_ver.db")
+        url = "https://boards.greenhouse.io/acme/jobs/113"
+        app_id = _seed_ready_app(db, url=url)
+        pdf = b"%PDF-1.4 sample"
+        cl = "Cover letter body"
+        db.save_verification_report(
+            app_id,
+            passed=True,
+            deterministic_passed=True,
+            summary="Verified old docs",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(pdf),
+        )
+        # Simulate document regeneration occurring after verification, then re-approving without re-verifying
+        db.record_state_transition(
+            application_id=app_id,
+            from_state=ApplicationState.HUMAN_SUBMISSION_APPROVAL.value,
+            to_state=ApplicationState.DOCUMENTS_GENERATED.value,
+            actor="test",
+            reason="Regenerated resume",
+        )
+        db.record_state_transition(
+            application_id=app_id,
+            from_state=ApplicationState.DOCUMENTS_GENERATED.value,
+            to_state=ApplicationState.HUMAN_SUBMISSION_APPROVAL.value,
+            actor="test",
+            reason="Bypassed verify",
+        )
+        snap = create_approval_snapshot(
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="ML Intern",
+            job_url=url,
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers={},
+            policy_version=POLICY_VERSION,
+        )
+        db.save_approval_snapshot(snap)
+
+        res = execute_controlled_submission(
+            db=db,
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="ML Intern",
+            job_url=url,
+            platform="greenhouse",
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers={},
+            snapshot=snap,
+            human_approved=True,
+            submit_fn=lambda: (True, "ok"),
+            site_terms_verified=True,
+        )
+        assert res.permitted is False
+        assert res.submitted is False
+        assert "stale" in res.reason.lower()
+
+    def test_other_app_verification_and_resume_hash_mismatch_fail_closed(self, tmp_path):
+        db = Database(tmp_path / "other_ver.db")
+        url = "https://boards.greenhouse.io/acme/jobs/114"
+        app_id = _seed_ready_app(db, url=url)
+        other_id = _seed_ready_app(
+            db, external_id="ext-115", url="https://boards.greenhouse.io/acme/jobs/115"
+        )
+        pdf = b"%PDF-1.4 current"
+        cl = "Cover letter body"
+        snap = create_approval_snapshot(
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="ML Intern",
+            job_url=url,
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers={},
+            policy_version=POLICY_VERSION,
+        )
+        db.save_approval_snapshot(snap)
+
+        # Case 1: DB returns another application's report
+        other_report = {
+            "application_id": other_id,
+            "passed": True,
+            "deterministic_passed": True,
+            "resume_sha256": sha256_bytes(pdf),
+            "summary": "Other app report",
+        }
+        with patch.object(db, "get_latest_verification_report", return_value=other_report):
+            res_other = execute_controlled_submission(
+                db=db,
+                application_id=app_id,
+                employer="Acme Corp",
+                job_title="ML Intern",
+                job_url=url,
+                platform="greenhouse",
+                resume_bytes=pdf,
+                cover_letter_text=cl,
+                proposed_answers={},
+                snapshot=snap,
+                human_approved=True,
+                submit_fn=lambda: (True, "ok"),
+                site_terms_verified=True,
+            )
+        assert res_other.permitted is False
+        assert "application id mismatch" in res_other.reason.lower()
+
+        # Case 2: Persisted report hashed a different resume PDF
+        db.save_verification_report(
+            app_id,
+            passed=True,
+            deterministic_passed=True,
+            summary="Verified older PDF",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(b"%PDF-1.4 different"),
+        )
+        res_hash = execute_controlled_submission(
+            db=db,
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="ML Intern",
+            job_url=url,
+            platform="greenhouse",
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers={},
+            snapshot=snap,
+            human_approved=True,
+            submit_fn=lambda: (True, "ok"),
+            site_terms_verified=True,
+        )
+        assert res_hash.permitted is False
+        assert "sha-256 mismatch" in res_hash.reason.lower()
+
+    def test_cli_answers_json_integrity_between_review_and_apply(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("config.settings.get_data_dir", lambda: tmp_path)
+        monkeypatch.setattr("cli.get_data_dir", lambda: tmp_path)
+        monkeypatch.setattr("config.settings._check_keyring", lambda: False)
+
+        runner = CliRunner()
+        assert (
+            runner.invoke(
+                cli.cli,
+                ["init", "--first-name", "Ex", "--last-name", "User", "--email", "ex@example.com", "--phone", "5550100"],
+            ).exit_code
+            == 0
+        )
+
+        resume_file = tmp_path / "resume.pdf"
+        resume_bytes = b"%PDF-1.4 cli answers test"
+        resume_file.write_bytes(resume_bytes)
+
+        db = Database(tmp_path / "autoapply.db")
+        url = "https://boards.greenhouse.io/acme/jobs/799"
+        app_id = db.save_application(
+            external_id="gh-799",
+            platform="greenhouse",
+            job_title="ML Intern",
+            company="Acme Corp",
+            location="Remote",
+            salary=None,
+            apply_url=url,
+            match_score=90,
+            resume_path=str(resume_file),
+            cover_letter_path=None,
+            cover_letter_text="Cover letter body",
+            status="discovered",
+            error_message=None,
+        )
+        for st in (
+            ApplicationState.ANALYZED,
+            ApplicationState.FIT_APPROVED,
+            ApplicationState.DOCUMENTS_GENERATED,
+            ApplicationState.DOCUMENTS_VERIFIED,
+        ):
+            transition_application(db, app_id, st, actor="test")
+        db.save_verification_report(
+            app_id,
+            passed=True,
+            deterministic_passed=True,
+            summary="Verified",
+            issues_json="[]",
+            resume_sha256=sha256_bytes(resume_bytes),
+        )
+
+        approved_answers = {"work_auth": "Yes", "relocate": "Yes"}
+        approved_file = tmp_path / "answers_approved.json"
+        approved_file.write_text(json.dumps(approved_answers), encoding="utf-8")
+        modified_file = tmp_path / "answers_modified.json"
+        modified_file.write_text(json.dumps({"work_auth": "No", "relocate": "Yes"}), encoding="utf-8")
+
+        res_rev = runner.invoke(
+            cli.cli,
+            ["review", "--job-id", str(app_id), "--approve", "--answers-json", str(approved_file)],
+        )
+        assert res_rev.exit_code == 0, res_rev.output
+
+        with db._connect() as conn:
+            row = conn.execute(
+                "SELECT proposed_answers_json FROM approval_snapshots WHERE application_id = ? ORDER BY id DESC LIMIT 1",
+                (app_id,),
+            ).fetchone()
+        assert row is not None
+        assert json.loads(row["proposed_answers_json"]) == approved_answers
+
+        fake_applier = MagicMock()
+        fake_applier.return_value.apply.return_value = SimpleNamespace(
+            success=True,
+            captcha_detected=False,
+            login_required=False,
+            manual_required=False,
+            error_message=None,
+        )
+
+        with patch("bot.browser.BrowserManager") as mock_bm, patch.dict(
+            "bot.bot.APPLIERS", {"greenhouse": fake_applier}, clear=False
+        ), patch(
+            "core.liveness.check_job_liveness",
+            return_value=LivenessResult(status=OPEN, vendor="greenhouse", reason="open"),
+        ):
+            mock_bm.return_value.get_page.return_value = MagicMock()
+
+            # 1. Omitting --answers-json when non-empty answers were approved -> rejected
+            res_omitted = runner.invoke(
+                cli.cli,
+                ["apply", "--job-id", str(app_id), "--mode", "full_auto", "--site-terms-verified"],
+                input="y\n",
+            )
+            assert res_omitted.exit_code == 0
+            assert "answers changed" in res_omitted.output.lower()
+            fake_applier.return_value.apply.assert_not_called()
+            assert db.get_workflow_state(app_id) == ApplicationState.HUMAN_SUBMISSION_APPROVAL.value
+
+            # 2. Providing modified --answers-json -> rejected
+            res_mod = runner.invoke(
+                cli.cli,
+                [
+                    "apply",
+                    "--job-id",
+                    str(app_id),
+                    "--mode",
+                    "full_auto",
+                    "--site-terms-verified",
+                    "--answers-json",
+                    str(modified_file),
+                ],
+                input="y\n",
+            )
+            assert res_mod.exit_code == 0
+            assert "answers changed" in res_mod.output.lower()
+            fake_applier.return_value.apply.assert_not_called()
+            assert db.get_workflow_state(app_id) == ApplicationState.HUMAN_SUBMISSION_APPROVAL.value
+
+            # 3. Providing exact approved --answers-json -> succeeds
+            res_ok = runner.invoke(
+                cli.cli,
+                [
+                    "apply",
+                    "--job-id",
+                    str(app_id),
+                    "--mode",
+                    "full_auto",
+                    "--site-terms-verified",
+                    "--answers-json",
+                    str(approved_file),
+                ],
+                input="y\n",
+            )
+            assert res_ok.exit_code == 0
+            assert "CONFIRMED" in res_ok.output
+            fake_applier.return_value.apply.assert_called_once()
+            assert db.get_workflow_state(app_id) == ApplicationState.CONFIRMED.value
+
+    def test_save_approval_snapshot_rejects_secret_in_proposed_answers(self, tmp_path):
+        db = Database(tmp_path / "secret_snap.db")
+        url = "https://boards.greenhouse.io/acme/jobs/116"
+        app_id = _seed_ready_app(db, url=url)
+        snap = create_approval_snapshot(
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="ML Intern",
+            job_url=url,
+            resume_bytes=b"%PDF-1.4",
+            cover_letter_text="",
+            proposed_answers={},
+            policy_version=POLICY_VERSION,
+        )
+        with pytest.raises(SecurityViolationError):
+            db.save_approval_snapshot(snap, proposed_answers={"api_key": "nvapi-secret1234567890"})
+
+    def test_direct_applier_apply_blocked_without_capability(self):
+        page_gh = MagicMock()
+        gh_job = ScoredJob(
+            id="gh-1",
+            raw=RawJob(
+                title="Intern",
+                company="Acme",
+                location="Remote",
+                salary=None,
+                description="Python",
+                apply_url="https://boards.greenhouse.io/acme/jobs/1",
+                platform="greenhouse",
+                external_id="gh-1",
+                posted_at=None,
+            ),
+            score=90,
+            pass_filter=True,
+            skip_reason=None,
+        )
+        res_gh = GreenhouseApplier(page_gh).apply(gh_job, None, "", _profile())
+        assert res_gh.success is False
+        assert res_gh.manual_required is True
+        assert "execute_controlled_submission" in (res_gh.error_message or "")
+        page_gh.goto.assert_not_called()
+
+        page_li = MagicMock()
+        li_job = ScoredJob(
+            id="li-1",
+            raw=RawJob(
+                title="Intern",
+                company="Acme",
+                location="Remote",
+                salary=None,
+                description="Python",
+                apply_url="https://www.linkedin.com/jobs/view/123/",
+                platform="linkedin",
+                external_id="li-1",
+                posted_at=None,
+            ),
+            score=90,
+            pass_filter=True,
+            skip_reason=None,
+        )
+        res_li = LinkedInApplier(page_li).apply(li_job, None, "", _profile())
+        assert res_li.success is False
+        assert res_li.manual_required is True
+        assert "execute_controlled_submission" in (res_li.error_message or "")
+        page_li.goto.assert_not_called()
+
+        # Capability for a different URL must NOT authorize this job URL
+        with authorized_submission_context("https://boards.greenhouse.io/other/jobs/999"):
+            res_mismatch = GreenhouseApplier(page_gh).apply(gh_job, None, "", _profile())
+        assert res_mismatch.success is False
+        assert res_mismatch.manual_required is True
+        page_gh.goto.assert_not_called()
+
+    def test_migration_adds_verification_and_snapshot_columns_idempotently(self, tmp_path):
+        db_path = tmp_path / "phase1_old.db"
+        conn = sqlite3.connect(str(db_path))
+        conn.executescript(
+            """
+            CREATE TABLE applications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                external_id TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                job_title TEXT NOT NULL,
+                company TEXT NOT NULL,
+                apply_url TEXT NOT NULL,
+                match_score INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'discovered',
+                applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(external_id, platform)
+            );
+            CREATE TABLE approval_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                application_id INTEGER NOT NULL,
+                employer TEXT NOT NULL,
+                job_title TEXT NOT NULL,
+                job_url TEXT NOT NULL,
+                resume_sha256 TEXT NOT NULL,
+                cover_letter_sha256 TEXT NOT NULL,
+                proposed_answers_sha256 TEXT NOT NULL,
+                policy_version TEXT NOT NULL,
+                snapshot_sha256 TEXT NOT NULL,
+                approval_status TEXT NOT NULL DEFAULT 'approved',
+                approved_at TEXT NOT NULL
+            );
+            CREATE TABLE verification_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                application_id INTEGER NOT NULL,
+                passed INTEGER NOT NULL,
+                deterministic_passed INTEGER NOT NULL,
+                summary TEXT,
+                issues_json TEXT,
+                ats_report_json TEXT
+            );
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        Database(db_path)
+        db2 = Database(db_path)
+        with db2._connect() as check_conn:
+            vr_cols = {r[1] for r in check_conn.execute("PRAGMA table_info(verification_reports)").fetchall()}
+            as_cols = {r[1] for r in check_conn.execute("PRAGMA table_info(approval_snapshots)").fetchall()}
+        assert "resume_sha256" in vr_cols
+        assert "proposed_answers_json" in as_cols
