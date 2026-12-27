@@ -36,6 +36,7 @@ profile/facts/*.yaml
 applications/
 data/
 logs/
+.worktrees/
 
 # Environment / secrets
 .env
