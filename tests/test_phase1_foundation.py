@@ -423,3 +423,137 @@ class TestPhase1CLIAndMCPRegression:
         assert fetched["blocked"] is False
         assert fetched["injection_detected"] is True
         assert 'executable="false"' in fetched["description"]
+
+
+class TestSubmissionControllerAndLegacyBoundary:
+    def test_controlled_submission_full_flow_and_evidence_gate(self, tmp_path):
+        from core.contracts import VerificationReport
+        from core.submission_controller import execute_controlled_submission
+
+        db = Database(tmp_path / "ctrl.db")
+        url = "https://boards.greenhouse.io/acme/jobs/1"
+        app_id = _create_sample_app(db, url=url, platform="greenhouse")
+
+        for st in (
+            ApplicationState.ANALYZED,
+            ApplicationState.FIT_APPROVED,
+            ApplicationState.DOCUMENTS_GENERATED,
+            ApplicationState.DOCUMENTS_VERIFIED,
+            ApplicationState.HUMAN_REVIEW,
+            ApplicationState.APPLICATION_READY,
+            ApplicationState.HUMAN_SUBMISSION_APPROVAL,
+        ):
+            transition_application(db, app_id, st, actor="test")
+
+        pdf = b"%PDF-1.4 verified"
+        cl = "Tailored cover letter"
+        answers = {"graduation_year": "2028"}
+        snap = create_approval_snapshot(
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="Backend Engineer",
+            job_url=url,
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers=answers,
+            policy_version=POLICY_VERSION,
+        )
+        db.save_approval_snapshot(snap)
+
+        # Missing human approval -> rejected
+        blocked = execute_controlled_submission(
+            db=db,
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="Backend Engineer",
+            job_url=url,
+            platform="greenhouse",
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers=answers,
+            snapshot=snap,
+            human_approved=False,
+            submit_fn=lambda: (True, "conf-1"),
+            site_terms_verified=True,
+        )
+        assert blocked.permitted is False
+
+        # Validated submission with confirmation evidence -> CONFIRMED
+        ok_res = execute_controlled_submission(
+            db=db,
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="Backend Engineer",
+            job_url=url,
+            platform="greenhouse",
+            resume_bytes=pdf,
+            cover_letter_text=cl,
+            proposed_answers=answers,
+            snapshot=snap,
+            human_approved=True,
+            verification_report=VerificationReport(passed=True, deterministic_passed=True),
+            submit_fn=lambda: (True, "https://boards.greenhouse.io/acme/confirmation/42"),
+            site_terms_verified=True,
+        )
+        assert ok_res.permitted is True
+        assert ok_res.submitted is True
+        assert ok_res.final_state == ApplicationState.CONFIRMED
+
+    def test_submission_without_evidence_transitions_to_unknown(self, tmp_path):
+        from core.submission_controller import execute_controlled_submission
+
+        db = Database(tmp_path / "unknown.db")
+        url = "https://boards.greenhouse.io/acme/jobs/1"
+        app_id = _create_sample_app(db, url=url, platform="greenhouse")
+        for st in (
+            ApplicationState.ANALYZED,
+            ApplicationState.FIT_APPROVED,
+            ApplicationState.DOCUMENTS_GENERATED,
+            ApplicationState.DOCUMENTS_VERIFIED,
+            ApplicationState.HUMAN_REVIEW,
+            ApplicationState.APPLICATION_READY,
+            ApplicationState.HUMAN_SUBMISSION_APPROVAL,
+        ):
+            transition_application(db, app_id, st, actor="test")
+
+        pdf = b"%PDF-1.4"
+        snap = create_approval_snapshot(
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="Backend Engineer",
+            job_url=url,
+            resume_bytes=pdf,
+            cover_letter_text="",
+            proposed_answers={},
+            policy_version=POLICY_VERSION,
+        )
+        res = execute_controlled_submission(
+            db=db,
+            application_id=app_id,
+            employer="Acme Corp",
+            job_title="Backend Engineer",
+            job_url=url,
+            platform="greenhouse",
+            resume_bytes=pdf,
+            cover_letter_text="",
+            proposed_answers={},
+            snapshot=snap,
+            human_approved=True,
+            submit_fn=lambda: (True, ""),  # No confirmation evidence!
+            site_terms_verified=True,
+        )
+        assert res.submitted is False
+        assert res.final_state == ApplicationState.UNKNOWN
+
+    def test_legacy_bot_apply_blocked_by_policy(self):
+        from types import SimpleNamespace
+
+        from bot.bot import _apply_to_job
+
+        scored = SimpleNamespace(
+            raw=SimpleNamespace(apply_url="https://www.linkedin.com/jobs/view/1", platform="linkedin")
+        )
+        res = _apply_to_job(scored, None, "", SimpleNamespace(), MagicMock())
+        assert res.success is False
+        assert res.manual_required is True
+        assert "ApplicationPolicy" in (res.error_message or "")
