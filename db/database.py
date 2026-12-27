@@ -232,7 +232,15 @@ class Database:
     def init_schema(self) -> None:
         with self._connect() as conn:
             conn.executescript(SCHEMA_SQL)
-            self._migrate(conn)
+            if not conn.in_transaction:
+                conn.execute("BEGIN")
+            try:
+                self._migrate(conn)
+                conn.commit()
+            except Exception:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
 
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:
@@ -1726,6 +1734,46 @@ class Database:
                 WHERE application_id = ? AND approval_status = 'approved'
                 """,
                 (application_id,),
+            )
+            return cursor.rowcount
+
+    def is_snapshot_consumed_or_revoked(self, snapshot_sha256: str) -> tuple[bool, str]:
+        """Return (True, reason) if *snapshot_sha256* was already consumed, superseded, or invalidated."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT approval_status FROM approval_snapshots
+                WHERE snapshot_sha256 = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (snapshot_sha256,),
+            ).fetchone()
+            if row is not None and row["approval_status"] != "approved":
+                return True, (
+                    f"Approval snapshot replay blocked: status is '{row['approval_status']}'"
+                )
+            ev = conn.execute(
+                """
+                SELECT id FROM application_events
+                WHERE to_state = 'SUBMISSION_ATTEMPTED' AND metadata_json LIKE ?
+                LIMIT 1
+                """,
+                (f"%{snapshot_sha256}%",),
+            ).fetchone()
+            if ev is not None:
+                return True, "Approval snapshot replay blocked: already used in a prior submission attempt"
+            return False, ""
+
+    def mark_approval_snapshot_consumed(self, snapshot_sha256: str) -> int:
+        """Mark an approved snapshot as single-use 'consumed' before external submit."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE approval_snapshots
+                SET approval_status = 'consumed'
+                WHERE snapshot_sha256 = ? AND approval_status = 'approved'
+                """,
+                (snapshot_sha256,),
             )
             return cursor.rowcount
 

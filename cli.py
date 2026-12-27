@@ -652,10 +652,23 @@ def apply_cmd(job_id: int | None, mode: str, max_apply: int, site_terms_verified
                 console.print(f"  Open in your browser: {app.apply_url}")
                 continue
 
-            if mode in ("review", "watch"):
-                if not click.confirm("Proceed to open and submit this application?", default=True):
-                    db.update_status(app.id, "skipped", "Skipped during CLI review")
-                    continue
+            from core.state_machine import ApplicationState
+            from core.submission_controller import execute_controlled_submission
+
+            snapshot = db.get_latest_approval_snapshot(app.id)
+            wf_state = db.get_workflow_state(app.id)
+            if snapshot is None or wf_state != ApplicationState.HUMAN_SUBMISSION_APPROVAL.value:
+                reason = (
+                    f"Missing explicit SHA-256 approval or HUMAN_SUBMISSION_APPROVAL state "
+                    f"(current: {wf_state}); run prepare/verify/review --approve first."
+                )
+                db.update_status(app.id, "manual_required", reason)
+                console.print(f"  [yellow]Approval gate blocked submission:[/yellow] {reason}")
+                continue
+
+            if not click.confirm("Proceed to open and submit this approved application?", default=False):
+                db.update_status(app.id, "skipped", "Declined during CLI submission confirmation")
+                continue
 
             platform_key = detect_ats(app.apply_url) or app.platform
             applier_cls = APPLIERS.get(platform_key)
@@ -664,19 +677,54 @@ def apply_cmd(job_id: int | None, mode: str, max_apply: int, site_terms_verified
                 console.print(f"  [yellow]Manual apply needed:[/yellow] open {app.apply_url} in your browser.")
                 continue
 
-            result = applier_cls(page).apply(scored, resume_pdf, cl_text, cfg.profile)
-            if result.success:
+            resume_bytes = resume_pdf.read_bytes() if resume_pdf and resume_pdf.exists() else b""
+            ver_row = db.get_latest_verification_report(app.id)
+            if ver_row is not None and not ver_row["passed"]:
+                reason = f"Verification failed: {ver_row.get('summary') or 'unverified package'}"
+                db.update_status(app.id, "manual_required", reason)
+                console.print(f"  [yellow]Verification gate blocked submission:[/yellow] {reason}")
+                continue
+
+            held_result: list = []
+
+            def _do_controlled_submit() -> tuple[bool, str]:
+                res = applier_cls(page).apply(scored, resume_pdf, cl_text, cfg.profile)
+                held_result.append(res)
+                if res.success:
+                    return True, f"Submitted via {platform_key} applier"
+                if res.captcha_detected or res.login_required or res.manual_required:
+                    raise RuntimeError(res.error_message or "Manual intervention required during submit")
+                return False, res.error_message or "Submission failed"
+
+            sub_res = execute_controlled_submission(
+                db=db,
+                application_id=app.id,
+                employer=app.company,
+                job_title=app.job_title,
+                job_url=app.apply_url,
+                platform=app.platform,
+                resume_bytes=resume_bytes,
+                cover_letter_text=cl_text,
+                proposed_answers={},
+                snapshot=snapshot,
+                human_approved=True,
+                submit_fn=_do_controlled_submit,
+                site_terms_verified=site_terms_verified,
+                actor="cli:apply",
+            )
+            if sub_res.submitted:
                 applied_count += 1
-                db.update_status(app.id, "applied", "Applied via CLI")
-                console.print("  [green]Applied![/green]")
-            elif result.captcha_detected or result.login_required or result.manual_required:
-                status = "login_required" if result.login_required else "manual_required"
-                db.update_status(app.id, status, result.error_message)
-                console.print(f"  [yellow]Manual handoff ({status}):[/yellow] {result.error_message}")
+                db.update_status(app.id, "applied", sub_res.confirmation_evidence or "Applied via CLI")
+                console.print("  [green]Applied (CONFIRMED)![/green]")
+            elif not sub_res.permitted or sub_res.final_state == ApplicationState.UNKNOWN:
+                raw_res = held_result[0] if held_result else None
+                status = "login_required" if (raw_res and raw_res.login_required) else "manual_required"
+                db.update_status(app.id, status, sub_res.reason)
+                console.print(f"  [yellow]Manual handoff ({sub_res.final_state.value}):[/yellow] {sub_res.reason}")
                 console.print(f"  Open in your browser: {app.apply_url}")
             else:
-                db.update_status(app.id, "error", result.error_message)
-                console.print(f"  [red]Failed:[/red] {result.error_message}")
+                db.update_status(app.id, "error", sub_res.reason)
+                console.print(f"  [red]Failed:[/red] {sub_res.reason}")
     finally:
         if browser:
             browser.close()

@@ -12,6 +12,21 @@ from pathlib import Path
 import pytest
 
 # ===================================================================
+# Fixture: restore global locale after every test (prevent cross-test leaks)
+# ===================================================================
+
+
+@pytest.fixture(autouse=True)
+def _restore_locale_after_test():
+    from core.i18n import get_locale, set_locale
+
+    previous = get_locale()
+    try:
+        yield
+    finally:
+        set_locale(previous)
+
+# ===================================================================
 # LE-3-01 — en.json Locale File
 # ===================================================================
 
