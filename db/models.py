@@ -18,6 +18,7 @@ class Application(BaseModel):
     cover_letter_text: str | None
     description_path: str | None
     status: str
+    workflow_state: str = "NEW"
     error_message: str | None
     applied_at: str
     updated_at: str

@@ -50,12 +50,17 @@ logger = logging.getLogger(__name__)
 
 
 def _setup_logging(verbose: bool) -> None:
+    from core.security_guard import RedactingFilter
+
     level = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(
         level=level,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+    root_logger = logging.getLogger()
+    for handler in root_logger.handlers:
+        handler.addFilter(RedactingFilter())
 
 
 def _get_db() -> Database:
@@ -547,10 +552,12 @@ def tailor(
 @click.option("--job-id", type=int, default=None, help="Apply to a single discovered job ID from SQLite.")
 @click.option("--mode", type=click.Choice(["dry-run", "review", "watch", "full_auto"]), default="review", show_default=True)
 @click.option("--max-apply", type=int, default=10, show_default=True, help="Maximum applications in this CLI run.")
-def apply_cmd(job_id: int | None, mode: str, max_apply: int) -> None:
-    """Apply to discovered jobs with LaTeX docs and safe login/CAPTCHA handoff."""
+@click.option("--site-terms-verified", is_flag=True, help="Confirm applicable career page terms were verified.")
+def apply_cmd(job_id: int | None, mode: str, max_apply: int, site_terms_verified: bool) -> None:
+    """Apply to discovered jobs with policy checks, LaTeX docs, and safe handoff."""
     from bot.bot import APPLIERS
     from bot.browser import BrowserManager
+    from core.policy import PortalAction, evaluate_portal_policy
 
     cfg = _require_config()
     db = _get_db()
@@ -632,6 +639,17 @@ def apply_cmd(job_id: int | None, mode: str, max_apply: int) -> None:
 
             if mode == "dry-run":
                 console.print("  [cyan][dry-run][/cyan] Skipping submission.")
+                continue
+
+            policy_decision = evaluate_portal_policy(
+                app.apply_url,
+                app.platform,
+                site_terms_verified=site_terms_verified,
+            )
+            if policy_decision.action != PortalAction.ASSISTED_FILL_ALLOWED:
+                db.update_status(app.id, "manual_required", policy_decision.reason)
+                console.print(f"  [yellow]Policy handoff ({policy_decision.action.value}):[/yellow] {policy_decision.reason}")
+                console.print(f"  Open in your browser: {app.apply_url}")
                 continue
 
             if mode in ("review", "watch"):
@@ -753,9 +771,11 @@ def qa_cmd(question: str, title: str, company: str) -> None:
 @cli.command("context")
 def context_cmd() -> None:
     """Print non-secret profile, criteria, and experience notes as JSON."""
-    from mcp_server import job_get_context
+    import json
 
-    click.echo(job_get_context())
+    from core.package_builder import get_non_secret_context
+
+    click.echo(json.dumps(get_non_secret_context(get_data_dir()), indent=2))
 
 
 @cli.command("render-latex")
@@ -773,19 +793,22 @@ def render_latex_cmd(
     template: str,
     job_id: int | None,
 ) -> None:
-    """Render AGY-authored Markdown resume & cover letter directly to LaTeX (.tex) + PDF."""
-    from mcp_server import job_render_latex_package
+    """Render Markdown resume & cover letter directly to LaTeX (.tex) + PDF."""
+    import json
+
+    from core.package_builder import render_latex_package
 
     cl_text = cover_letter_file.read_text(encoding="utf-8") if cover_letter_file else ""
-    out = job_render_latex_package(
+    out = render_latex_package(
         company=company,
         job_title=title,
         resume_markdown=resume_md.read_text(encoding="utf-8"),
         cover_letter_text=cl_text,
         template=template,
         job_id=job_id,
+        data_dir=get_data_dir(),
     )
-    click.echo(out)
+    click.echo(json.dumps(out, indent=2))
 
 
 @cli.command("export")
