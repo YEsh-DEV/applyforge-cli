@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -19,6 +21,30 @@ from core.state_machine import ApplicationState, transition_application
 
 if TYPE_CHECKING:
     from db.database import Database
+
+_AUTHORIZED_SUBMISSION_URL: ContextVar[str | None] = ContextVar(
+    "authorized_submission_url", default=None
+)
+
+
+@contextmanager
+def authorized_submission_context(job_url: str) -> Iterator[None]:
+    """Grant scoped internal submission capability strictly for *job_url*."""
+    normalized = (job_url or "").strip()
+    if not normalized:
+        raise ValueError("job_url is required for authorized_submission_context")
+    token = _AUTHORIZED_SUBMISSION_URL.set(normalized)
+    try:
+        yield
+    finally:
+        _AUTHORIZED_SUBMISSION_URL.reset(token)
+
+
+def has_authorized_submission_capability(job_url: str) -> bool:
+    """Return True only when an active capability context matches *job_url*."""
+    authorized_url = _AUTHORIZED_SUBMISSION_URL.get()
+    normalized = (job_url or "").strip()
+    return bool(authorized_url and normalized and authorized_url == normalized)
 
 
 class SubmissionAttemptResult(BaseModel):
@@ -198,9 +224,10 @@ def execute_controlled_submission(
         metadata={"snapshot_sha256": snapshot.snapshot_sha256},
     )
 
-    # 7. Execute callback and record CONFIRMED / UNKNOWN / FAILED
+    # 7. Execute callback inside scoped capability and record CONFIRMED / UNKNOWN / FAILED
     try:
-        ok, detail = submit_fn()
+        with authorized_submission_context(job_url):
+            ok, detail = submit_fn()
     except Exception as exc:
         transition_application(
             db,
