@@ -7,10 +7,12 @@ job discovery with human-in-the-loop review and safe portal handoffs.
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 import uuid
 from pathlib import Path
+from typing import Any
 
 import click
 from rich.console import Console
@@ -50,12 +52,17 @@ logger = logging.getLogger(__name__)
 
 
 def _setup_logging(verbose: bool) -> None:
+    from core.security_guard import RedactingFilter
+
     level = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(
         level=level,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+    root_logger = logging.getLogger()
+    for handler in root_logger.handlers:
+        handler.addFilter(RedactingFilter())
 
 
 def _get_db() -> Database:
@@ -543,14 +550,43 @@ def tailor(
         console.print(f"  Cover Letter PDF: {meta.get('cover_letter_pdf_path')}")
 
 
+def _load_answers_json(answers_json: Path | None) -> dict[str, Any]:
+    """Load proposed form answers from a JSON object file, or return {}."""
+    if answers_json is None:
+        return {}
+    try:
+        loaded = json.loads(answers_json.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise click.ClickException(f"Invalid --answers-json file: {exc}") from exc
+    if not isinstance(loaded, dict):
+        raise click.ClickException("--answers-json must contain a JSON object.")
+    return loaded
+
+
 @cli.command("apply")
 @click.option("--job-id", type=int, default=None, help="Apply to a single discovered job ID from SQLite.")
 @click.option("--mode", type=click.Choice(["dry-run", "review", "watch", "full_auto"]), default="review", show_default=True)
 @click.option("--max-apply", type=int, default=10, show_default=True, help="Maximum applications in this CLI run.")
-def apply_cmd(job_id: int | None, mode: str, max_apply: int) -> None:
-    """Apply to discovered jobs with LaTeX docs and safe login/CAPTCHA handoff."""
+@click.option("--site-terms-verified", is_flag=True, help="Confirm applicable career page terms were verified.")
+@click.option(
+    "--answers-json",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Path to JSON file of approved form answers.",
+)
+def apply_cmd(
+    job_id: int | None,
+    mode: str,
+    max_apply: int,
+    site_terms_verified: bool,
+    answers_json: Path | None,
+) -> None:
+    """Apply to discovered jobs with policy checks, LaTeX docs, and safe handoff."""
     from bot.bot import APPLIERS
     from bot.browser import BrowserManager
+    from core.policy import PortalAction, evaluate_portal_policy
+
+    submitted_answers = _load_answers_json(answers_json)
 
     cfg = _require_config()
     db = _get_db()
@@ -634,10 +670,34 @@ def apply_cmd(job_id: int | None, mode: str, max_apply: int) -> None:
                 console.print("  [cyan][dry-run][/cyan] Skipping submission.")
                 continue
 
-            if mode in ("review", "watch"):
-                if not click.confirm("Proceed to open and submit this application?", default=True):
-                    db.update_status(app.id, "skipped", "Skipped during CLI review")
-                    continue
+            policy_decision = evaluate_portal_policy(
+                app.apply_url,
+                app.platform,
+                site_terms_verified=site_terms_verified,
+            )
+            if policy_decision.action != PortalAction.ASSISTED_FILL_ALLOWED:
+                db.update_status(app.id, "manual_required", policy_decision.reason)
+                console.print(f"  [yellow]Policy handoff ({policy_decision.action.value}):[/yellow] {policy_decision.reason}")
+                console.print(f"  Open in your browser: {app.apply_url}")
+                continue
+
+            from core.state_machine import ApplicationState
+            from core.submission_controller import execute_controlled_submission
+
+            snapshot = db.get_latest_approval_snapshot(app.id)
+            wf_state = db.get_workflow_state(app.id)
+            if snapshot is None or wf_state != ApplicationState.HUMAN_SUBMISSION_APPROVAL.value:
+                reason = (
+                    f"Missing explicit SHA-256 approval or HUMAN_SUBMISSION_APPROVAL state "
+                    f"(current: {wf_state}); run prepare/verify/review --approve first."
+                )
+                db.update_status(app.id, "manual_required", reason)
+                console.print(f"  [yellow]Approval gate blocked submission:[/yellow] {reason}")
+                continue
+
+            if not click.confirm("Proceed to open and submit this approved application?", default=False):
+                db.update_status(app.id, "skipped", "Declined during CLI submission confirmation")
+                continue
 
             platform_key = detect_ats(app.apply_url) or app.platform
             applier_cls = APPLIERS.get(platform_key)
@@ -646,19 +706,54 @@ def apply_cmd(job_id: int | None, mode: str, max_apply: int) -> None:
                 console.print(f"  [yellow]Manual apply needed:[/yellow] open {app.apply_url} in your browser.")
                 continue
 
-            result = applier_cls(page).apply(scored, resume_pdf, cl_text, cfg.profile)
-            if result.success:
+            resume_bytes = resume_pdf.read_bytes() if resume_pdf and resume_pdf.exists() else b""
+            ver_row = db.get_latest_verification_report(app.id)
+            if ver_row is not None and not ver_row["passed"]:
+                reason = f"Verification failed: {ver_row.get('summary') or 'unverified package'}"
+                db.update_status(app.id, "manual_required", reason)
+                console.print(f"  [yellow]Verification gate blocked submission:[/yellow] {reason}")
+                continue
+
+            held_result: list = []
+
+            def _do_controlled_submit() -> tuple[bool, str]:
+                res = applier_cls(page).apply(scored, resume_pdf, cl_text, cfg.profile)
+                held_result.append(res)
+                if res.success:
+                    return True, f"Submitted via {platform_key} applier"
+                if res.captcha_detected or res.login_required or res.manual_required:
+                    raise RuntimeError(res.error_message or "Manual intervention required during submit")
+                return False, res.error_message or "Submission failed"
+
+            sub_res = execute_controlled_submission(
+                db=db,
+                application_id=app.id,
+                employer=app.company,
+                job_title=app.job_title,
+                job_url=app.apply_url,
+                platform=app.platform,
+                resume_bytes=resume_bytes,
+                cover_letter_text=cl_text,
+                proposed_answers=submitted_answers,
+                snapshot=snapshot,
+                human_approved=True,
+                submit_fn=_do_controlled_submit,
+                site_terms_verified=site_terms_verified,
+                actor="cli:apply",
+            )
+            if sub_res.submitted:
                 applied_count += 1
-                db.update_status(app.id, "applied", "Applied via CLI")
-                console.print("  [green]Applied![/green]")
-            elif result.captcha_detected or result.login_required or result.manual_required:
-                status = "login_required" if result.login_required else "manual_required"
-                db.update_status(app.id, status, result.error_message)
-                console.print(f"  [yellow]Manual handoff ({status}):[/yellow] {result.error_message}")
+                db.update_status(app.id, "applied", sub_res.confirmation_evidence or "Applied via CLI")
+                console.print("  [green]Applied (CONFIRMED)![/green]")
+            elif not sub_res.permitted or sub_res.final_state == ApplicationState.UNKNOWN:
+                raw_res = held_result[0] if held_result else None
+                status = "login_required" if (raw_res and raw_res.login_required) else "manual_required"
+                db.update_status(app.id, status, sub_res.reason)
+                console.print(f"  [yellow]Manual handoff ({sub_res.final_state.value}):[/yellow] {sub_res.reason}")
                 console.print(f"  Open in your browser: {app.apply_url}")
             else:
-                db.update_status(app.id, "error", result.error_message)
-                console.print(f"  [red]Failed:[/red] {result.error_message}")
+                db.update_status(app.id, "error", sub_res.reason)
+                console.print(f"  [red]Failed:[/red] {sub_res.reason}")
     finally:
         if browser:
             browser.close()
@@ -671,7 +766,7 @@ def apply_cmd(job_id: int | None, mode: str, max_apply: int) -> None:
 @click.option("--platform", default=None, help="Filter by platform.")
 @click.option("--limit", type=int, default=25, show_default=True)
 def history(status: str | None, platform: str | None, limit: int) -> None:
-    """List tracked jobs and application statuses from SQLite."""
+    """List tracked jobs, statuses, and workflow states from SQLite."""
     db = _get_db()
     rows = db.get_all_applications(status=status, platform=platform, limit=limit)
     table = Table(title="Application History")
@@ -679,6 +774,7 @@ def history(status: str | None, platform: str | None, limit: int) -> None:
     table.add_column("Platform")
     table.add_column("Score", justify="right")
     table.add_column("Status")
+    table.add_column("Workflow")
     table.add_column("Title")
     table.add_column("Company")
     for app in rows:
@@ -687,8 +783,9 @@ def history(status: str | None, platform: str | None, limit: int) -> None:
             app.platform,
             str(app.match_score),
             app.status,
-            app.job_title[:38],
-            app.company[:24],
+            app.workflow_state,
+            app.job_title[:34],
+            app.company[:22],
         )
     console.print(table)
 
@@ -753,9 +850,11 @@ def qa_cmd(question: str, title: str, company: str) -> None:
 @cli.command("context")
 def context_cmd() -> None:
     """Print non-secret profile, criteria, and experience notes as JSON."""
-    from mcp_server import job_get_context
+    import json
 
-    click.echo(job_get_context())
+    from core.package_builder import get_non_secret_context
+
+    click.echo(json.dumps(get_non_secret_context(get_data_dir()), indent=2))
 
 
 @cli.command("render-latex")
@@ -773,19 +872,199 @@ def render_latex_cmd(
     template: str,
     job_id: int | None,
 ) -> None:
-    """Render AGY-authored Markdown resume & cover letter directly to LaTeX (.tex) + PDF."""
-    from mcp_server import job_render_latex_package
+    """Render Markdown resume & cover letter directly to LaTeX (.tex) + PDF."""
+    import json
+
+    from core.package_builder import render_latex_package
 
     cl_text = cover_letter_file.read_text(encoding="utf-8") if cover_letter_file else ""
-    out = job_render_latex_package(
+    out = render_latex_package(
         company=company,
         job_title=title,
         resume_markdown=resume_md.read_text(encoding="utf-8"),
         cover_letter_text=cl_text,
         template=template,
         job_id=job_id,
+        data_dir=get_data_dir(),
     )
-    click.echo(out)
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("analyze")
+@click.option("--url", required=True, help="Job posting URL.")
+@click.option("--title", default="", help="Job title.")
+@click.option("--company", default="", help="Company name.")
+@click.option("--location", default="", help="Location.")
+@click.option("--jd-file", type=click.Path(exists=True, path_type=Path), default=None)
+@click.option("--requisition-id", default="", help="Optional requisition ID.")
+def analyze_cmd(
+    url: str,
+    title: str,
+    company: str,
+    location: str,
+    jd_file: Path | None,
+    requisition_id: str,
+) -> None:
+    """Analyze a job URL/JD (liveness, policy, dedup, scam) and persist ANALYZED."""
+    import json
+
+    from core.workflow import analyze_posting
+
+    desc = jd_file.read_text(encoding="utf-8") if jd_file else ""
+    out = analyze_posting(
+        _get_db(),
+        url=url,
+        title=title,
+        company=company,
+        description=desc,
+        location=location,
+        requisition_id=requisition_id,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("score")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--jd-file", type=click.Path(exists=True, path_type=Path), default=None)
+@click.option("--min-score", type=int, default=None)
+def score_cmd(job_id: int, jd_file: Path | None, min_score: int | None) -> None:
+    """Run two-stage Fit Gate on an analyzed job."""
+    import json
+
+    from core.workflow import _resolve_user_paths, score_application
+
+    job_payload = {"description": jd_file.read_text(encoding="utf-8")} if jd_file else None
+    profile_path, facts_dir, _ = _resolve_user_paths(get_data_dir())
+    out = score_application(
+        _get_db(),
+        job_id,
+        job_payload=job_payload,
+        profile_path=profile_path,
+        facts_dir=facts_dir,
+        min_score=min_score,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("research")
+@click.option("--company", required=True, help="Employer name.")
+@click.option("--domain", default="", help="Official domain.")
+@click.option("--role", default="", help="Target role.")
+@click.option("--fetch-live", is_flag=True, help="Fetch official about/careers pages.")
+def research_cmd(company: str, domain: str, role: str, fetch_live: bool) -> None:
+    """Run source-tiered company research and draft referral notes."""
+    import json
+
+    from core.workflow import research_employer
+
+    out = research_employer(
+        _get_db(),
+        company=company,
+        official_domain=domain,
+        target_role=role,
+        fetch_live=fetch_live,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("prepare")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--resume-md", type=click.Path(exists=True, path_type=Path), required=True)
+@click.option("--cover-letter-file", type=click.Path(exists=True, path_type=Path), default=None)
+@click.option("--template", type=click.Choice(AVAILABLE_TEMPLATES), default="classic")
+def prepare_cmd(
+    job_id: int,
+    resume_md: Path,
+    cover_letter_file: Path | None,
+    template: str,
+) -> None:
+    """Prepare verified LaTeX/PDF package and advance to DOCUMENTS_GENERATED."""
+    import json
+
+    from core.workflow import _resolve_user_paths, prepare_application_package
+
+    _, facts_dir, _ = _resolve_user_paths(get_data_dir())
+    cl_text = cover_letter_file.read_text(encoding="utf-8") if cover_letter_file else ""
+    out = prepare_application_package(
+        _get_db(),
+        job_id,
+        resume_markdown=resume_md.read_text(encoding="utf-8"),
+        cover_letter_text=cl_text,
+        template=template,
+        facts_dir=facts_dir,
+        data_dir=get_data_dir(),
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("verify")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--resume-md", type=click.Path(exists=True, path_type=Path), required=True)
+def verify_cmd(job_id: int, resume_md: Path) -> None:
+    """Run offline deterministic verification and ATS PDF check."""
+    import json
+
+    from core.contracts import DocumentBuildMetadata, TailoredDocumentBundle
+    from core.workflow import _resolve_user_paths, verify_application
+
+    profile_path, facts_dir, answer_memory_path = _resolve_user_paths(get_data_dir())
+    md_text = resume_md.read_text(encoding="utf-8")
+    bundle = TailoredDocumentBundle(
+        resume_markdown=md_text,
+        metadata=DocumentBuildMetadata(),
+    )
+    out = verify_application(
+        _get_db(),
+        job_id,
+        bundle=bundle,
+        facts_dir=facts_dir,
+        profile_path=profile_path,
+        answer_memory_path=answer_memory_path,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("form")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--fields-json", type=click.Path(exists=True, path_type=Path), required=True)
+@click.option("--site-terms-verified", is_flag=True)
+def form_cmd(job_id: int, fields_json: Path, site_terms_verified: bool) -> None:
+    """Classify form fields and produce canonical answer/handoff plan."""
+    import json
+
+    from core.workflow import _resolve_user_paths, inspect_application_form
+
+    profile_path, _, answer_memory_path = _resolve_user_paths(get_data_dir())
+    raw_fields = json.loads(fields_json.read_text(encoding="utf-8"))
+    out = inspect_application_form(
+        _get_db(),
+        job_id,
+        raw_fields=raw_fields,
+        profile_path=profile_path,
+        answer_memory_path=answer_memory_path,
+        site_terms_verified=site_terms_verified,
+    )
+    click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("review")
+@click.option("--job-id", type=int, required=True, help="Application ID.")
+@click.option("--approve", is_flag=True, help="Grant explicit SHA-256 submission approval.")
+@click.option(
+    "--answers-json",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Path to JSON file of proposed form answers.",
+)
+def review_cmd(job_id: int, approve: bool, answers_json: Path | None) -> None:
+    """Review application package and optionally record SHA-256 approval snapshot."""
+    from core.workflow import review_and_approve_application
+
+    answers = _load_answers_json(answers_json)
+    out = review_and_approve_application(
+        _get_db(), job_id, proposed_answers=answers, approve=approve
+    )
+    click.echo(json.dumps(out, indent=2))
 
 
 @cli.command("export")

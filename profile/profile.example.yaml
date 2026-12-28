@@ -1,0 +1,25 @@
+# Example candidate profile (copy to profile/profile.yaml locally; never commit real data).
+# Passwords, API keys, session cookies, and government IDs are strictly forbidden here.
+
+personal:
+  full_name: "Example Candidate"
+  email: "candidate@example.com"
+  phone: "+1-555-0100"
+  location: "City, Country"
+  linkedin_url: "https://www.linkedin.com/in/example-candidate"
+  portfolio_url: "https://github.com/example-candidate"
+
+education:
+  degree: "B.S. / B.Tech"
+  specialization: "Computer Science"
+  institution: "Example University"
+  graduation_year: "2028"
+  gpa: ""
+
+preferences:
+  work_types:
+    - internship
+    - full_time
+  locations:
+    - Remote
+  minimum_fit_score: 70

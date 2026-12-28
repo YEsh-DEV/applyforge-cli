@@ -40,6 +40,17 @@ def resolve_env_api_key(provider: str) -> str:
     return ""
 
 
+def resolve_env_model(provider: str) -> str:
+    """Return a model override from process environment variables for *provider*, if set.
+
+    Only ``NVIDIA_MODEL`` is honored (for the ``nvidia`` provider); other providers
+    rely on LLMConfig model fields.
+    """
+    if provider == "nvidia":
+        return os.environ.get("NVIDIA_MODEL", "").strip()
+    return ""
+
+
 def _check_keyring() -> bool:
     """Return True if the OS keyring backend is usable. Result is cached."""
     global _keyring_available
@@ -152,9 +163,16 @@ class LLMConfig(BaseModel):
         return resolve_env_api_key(provider)
 
     def get_model_for(self, provider: str) -> str:
-        """Resolve model override for *provider*, or empty string for default."""
+        """Resolve model override for *provider*, or empty string for default.
+
+        Precedence: explicit config model (primary provider) > NVIDIA_MODEL env var
+        > per-provider provider_models override > provider default.
+        """
         if provider == self.provider and self.model:
             return self.model
+        env_model = resolve_env_model(provider)
+        if env_model:
+            return env_model
         return self.provider_models.get(provider, "")
 
 

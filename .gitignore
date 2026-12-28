@@ -29,6 +29,14 @@ Thumbs.db
 browser_profile/
 profile/resumes/
 profile/cover_letters/
+profile/*.yaml
+!profile/*.example.yaml
+profile/facts/*.yaml
+!profile/facts/*.example.yaml
+applications/
+data/
+logs/
+.worktrees/
 
 # Environment / secrets
 .env

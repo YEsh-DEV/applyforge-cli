@@ -128,7 +128,7 @@ class TestRunBotMultipleJobs:
         scored2 = _make_scored(raw=raw2, pass_filter=True)
 
         mock_score.side_effect = [scored1, scored2]
-        mock_gen.return_value = ("/r.pdf", "/cl.txt", "cover")
+        mock_gen.return_value = ("/r.pdf", "/cl.txt", "cover", None)
         mock_apply.return_value = ApplyResult(success=True)
 
         state = BotState()
@@ -172,7 +172,7 @@ class TestRunBotMultipleJobs:
         scored_pass = _make_scored(raw=raw2, pass_filter=True)
 
         mock_score.side_effect = [scored_fail, scored_pass]
-        mock_gen.return_value = ("/r.pdf", "/cl.txt", "cover")
+        mock_gen.return_value = ("/r.pdf", "/cl.txt", "cover", None)
         mock_apply.return_value = ApplyResult(success=True)
 
         state = BotState()
@@ -224,7 +224,7 @@ class TestRunBotReviewStop:
         raw = FakeRawJob()
         scored = _make_scored(raw=raw, pass_filter=True)
         mock_score.return_value = scored
-        mock_gen.return_value = ("/r.pdf", "/cl.txt", "cover")
+        mock_gen.return_value = ("/r.pdf", "/cl.txt", "cover", None)
         mock_review.return_value = ("stop", None)
 
         state = BotState()
@@ -264,7 +264,7 @@ class TestRunBotReviewStop:
         raw = FakeRawJob()
         scored = _make_scored(raw=raw, pass_filter=True)
         mock_score.return_value = scored
-        mock_gen.return_value = ("/r.pdf", "/cl.txt", "cover")
+        mock_gen.return_value = ("/r.pdf", "/cl.txt", "cover", None)
         mock_review.return_value = ("approve", None)
         mock_apply.return_value = ApplyResult(success=True)
 
@@ -402,7 +402,7 @@ class TestGenerateDocsBranches:
         config = _make_config()
         config.profile.fallback_resume_path = str(tmp_path / "nonexistent.pdf")
 
-        r, c, text = _generate_docs(scored, config, tmp_path)
+        r, c, text, _meta = _generate_docs(scored, config, tmp_path)
         assert r is None  # fallback file doesn't exist
         assert c is None
 
@@ -415,7 +415,7 @@ class TestGenerateDocsBranches:
         config = _make_config()
         config.bot.cover_letter_template = ""
 
-        r, c, text = _generate_docs(scored, config, tmp_path)
+        r, c, text, _meta = _generate_docs(scored, config, tmp_path)
         assert text == ""
 
 
@@ -470,28 +470,20 @@ class TestBrowserManagerEdgeCases:
 
 
 class TestApplyToJobRouting:
-    """FR-042: _apply_to_job uses detect_ats for platform routing."""
+    """Legacy _apply_to_job routes all portals through ApplicationPolicy."""
 
     def test_ats_detected_overrides_raw_platform(self):
         from bot.bot import _apply_to_job
 
-        # Job has platform "linkedin" but URL is a Greenhouse URL
         raw = FakeRawJob(
             apply_url="https://boards.greenhouse.io/acme/jobs/1",
             platform="linkedin",
         )
         scored = _make_scored(raw=raw)
-
-        mock_applier_cls = MagicMock()
-        mock_instance = MagicMock()
-        mock_instance.apply.return_value = ApplyResult(success=True)
-        mock_applier_cls.return_value = mock_instance
-
-        with patch("bot.bot.APPLIERS", {"greenhouse": mock_applier_cls}):
-            result = _apply_to_job(scored, "/r.pdf", "cover", _make_config(), MagicMock())
-
-        assert result.success is True
-        mock_applier_cls.assert_called_once()
+        result = _apply_to_job(scored, "/r.pdf", "cover", _make_config(), MagicMock())
+        assert result.success is False
+        assert result.manual_required is True
+        assert "manual_handoff" in (result.error_message or "")
 
     def test_no_ats_detected_uses_raw_platform(self):
         from bot.bot import _apply_to_job
@@ -501,13 +493,7 @@ class TestApplyToJobRouting:
             platform="linkedin",
         )
         scored = _make_scored(raw=raw)
-
-        mock_applier_cls = MagicMock()
-        mock_instance = MagicMock()
-        mock_instance.apply.return_value = ApplyResult(success=True)
-        mock_applier_cls.return_value = mock_instance
-
-        with patch("bot.bot.APPLIERS", {"linkedin": mock_applier_cls}):
-            result = _apply_to_job(scored, "/r.pdf", "cover", _make_config(), MagicMock())
-
-        assert result.success is True
+        result = _apply_to_job(scored, "/r.pdf", "cover", _make_config(), MagicMock())
+        assert result.success is False
+        assert result.manual_required is True
+        assert "prepare_only" in (result.error_message or "")

@@ -1,0 +1,15 @@
+# Example project facts (copy to profile/facts/projects.yaml locally).
+facts:
+  - id: "PROJ_001"
+    category: "project"
+    title: "Example Project"
+    technologies:
+      - Python
+      - SQLite
+    claims:
+      - id: "CLAIM_PROJ_001"
+        text: "Built a CLI tool with automated unit tests"
+        evidence:
+          - type: "github_repository"
+            reference: "https://github.com/example-candidate/example-project"
+        verified: false
