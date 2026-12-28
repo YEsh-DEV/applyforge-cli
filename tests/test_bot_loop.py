@@ -252,21 +252,16 @@ class TestGenerateDocs:
 
 
 class TestApplyToJob:
-    """Tests for _apply_to_job helper."""
+    """Tests for _apply_to_job policy enforcement."""
 
-    @patch("bot.bot.APPLIERS", {"greenhouse": MagicMock})
     def test_known_platform(self):
         from bot.bot import _apply_to_job
 
         scored = _make_scored()
-        mock_applier_cls = MagicMock()
-        mock_applier_instance = MagicMock()
-        mock_applier_instance.apply.return_value = ApplyResult(success=True)
-        mock_applier_cls.return_value = mock_applier_instance
-
-        with patch("bot.bot.APPLIERS", {"greenhouse": mock_applier_cls}):
-            result = _apply_to_job(scored, "/resume.pdf", "cover", _make_config(), MagicMock())
-        assert result.success is True
+        result = _apply_to_job(scored, "/resume.pdf", "cover", _make_config(), MagicMock())
+        assert result.success is False
+        assert result.manual_required is True
+        assert "ApplicationPolicy" in (result.error_message or "")
 
     def test_unknown_platform(self):
         from bot.bot import _apply_to_job
@@ -275,7 +270,7 @@ class TestApplyToJob:
         result = _apply_to_job(scored, "/resume.pdf", "cover", _make_config(), MagicMock())
         assert result.success is False
         assert result.manual_required is True
-        assert "No applier" in result.error_message
+        assert "ApplicationPolicy" in (result.error_message or "")
 
 
 # ===================================================================

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from core.submission_controller import has_authorized_submission_capability
+
 if TYPE_CHECKING:
     from config.settings import UserProfile
     from core.filter import ScoredJob
@@ -75,6 +77,21 @@ class BaseApplier(ABC):
         Returns:
             ApplyResult indicating success or failure.
         """
+        job_url = getattr(getattr(job, "raw", None), "apply_url", "") or ""
+        if not has_authorized_submission_capability(job_url):
+            logger.warning(
+                "%s: blocked direct BaseApplier.apply() without controlled submission capability",
+                self.__class__.__name__,
+            )
+            return ApplyResult(
+                success=False,
+                manual_required=True,
+                error_message=(
+                    "Direct BaseApplier.apply() blocked: must execute through "
+                    "execute_controlled_submission with policy & human approval"
+                ),
+            )
+
         last_result = None
         platform = self.__class__.__name__.replace("Applier", "")
 

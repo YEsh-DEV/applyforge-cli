@@ -1,0 +1,18 @@
+# Example experience facts (copy to profile/facts/experience.yaml locally).
+facts:
+  - id: "EXP_001"
+    category: "experience"
+    title: "Software Engineering Intern — Example Corp"
+    company: "Example Corp"
+    location: "Remote"
+    dates: "May 2025 - Aug 2025"
+    technologies:
+      - Python
+      - PostgreSQL
+    claims:
+      - id: "CLAIM_EXP_001"
+        text: "Implemented REST endpoints and integration tests for internal service"
+        evidence:
+          - type: "employment_record"
+            reference: "offer-letter-or-pr-placeholder"
+        verified: false

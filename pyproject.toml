@@ -24,6 +24,7 @@ dependencies = [
     "pystray==0.19.5",
     "Pillow==12.1.1",
     "mcp>=2.0.0",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -48,7 +49,7 @@ autoapply-mcp = "mcp_server:main"
 py-modules = ["cli", "mcp_server"]
 
 [tool.setuptools.packages.find]
-include = ["bot*", "config*", "core*", "db*", "routes*", "shell*"]
+include = ["bot*", "config*", "core*", "db*", "providers*", "routes*", "shell*"]
 
 # ─── Ruff ────────────────────────────────────────────────────────────────
 

@@ -1,0 +1,15 @@
+# Example education facts (copy to profile/facts/education.yaml locally).
+facts:
+  - id: "EDU_001"
+    category: "education"
+    title: "Example University — Degree Program"
+    institution: "Example University"
+    dates: "2024 - 2028"
+    technologies: []
+    claims:
+      - id: "CLAIM_EDU_001"
+        text: "Coursework in Data Structures, Algorithms, and Operating Systems"
+        evidence:
+          - type: "transcript"
+            reference: "official-transcript-placeholder"
+        verified: false

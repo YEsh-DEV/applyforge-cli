@@ -7,8 +7,10 @@ Implements: FR-004 (SQLite database), FR-005 (application storage),
 from __future__ import annotations
 
 import csv
+import json
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from db.models import Application, FeedEvent
 
@@ -28,6 +30,11 @@ CREATE TABLE IF NOT EXISTS applications (
     cover_letter_text TEXT,
     description_path TEXT,
     status TEXT NOT NULL DEFAULT 'applied',
+    workflow_state TEXT NOT NULL DEFAULT 'NEW',
+    requisition_id TEXT,
+    resume_sha256 TEXT,
+    fit_decision TEXT,
+    scam_status TEXT,
     error_message TEXT,
     applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -153,6 +160,59 @@ CREATE TABLE IF NOT EXISTS portal_credentials (
     updated_at DATETIME
 );
 CREATE INDEX IF NOT EXISTS idx_pc_domain ON portal_credentials(domain);
+
+CREATE TABLE IF NOT EXISTS application_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER NOT NULL REFERENCES applications(id),
+    from_state TEXT NOT NULL,
+    to_state TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'system',
+    reason TEXT,
+    confirmation_evidence TEXT,
+    metadata_json TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_ae_app_id ON application_events(application_id);
+
+CREATE TABLE IF NOT EXISTS approval_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER NOT NULL REFERENCES applications(id),
+    employer TEXT NOT NULL,
+    job_title TEXT NOT NULL,
+    job_url TEXT NOT NULL,
+    resume_sha256 TEXT NOT NULL,
+    cover_letter_sha256 TEXT NOT NULL,
+    proposed_answers_sha256 TEXT NOT NULL,
+    proposed_answers_json TEXT DEFAULT '{}',
+    policy_version TEXT NOT NULL,
+    snapshot_sha256 TEXT NOT NULL,
+    approval_status TEXT NOT NULL DEFAULT 'approved',
+    approved_at TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_as_app_id ON approval_snapshots(application_id);
+
+CREATE TABLE IF NOT EXISTS verification_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER NOT NULL REFERENCES applications(id),
+    passed INTEGER NOT NULL,
+    deterministic_passed INTEGER NOT NULL,
+    resume_sha256 TEXT DEFAULT '',
+    summary TEXT,
+    issues_json TEXT,
+    ats_report_json TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_vr_app_id ON verification_reports(application_id);
+
+CREATE TABLE IF NOT EXISTS company_research (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company TEXT NOT NULL,
+    official_domain TEXT,
+    report_json TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_cr_company ON company_research(company);
 """
 
 
@@ -176,7 +236,15 @@ class Database:
     def init_schema(self) -> None:
         with self._connect() as conn:
             conn.executescript(SCHEMA_SQL)
-            self._migrate(conn)
+            if not conn.in_transaction:
+                conn.execute("BEGIN")
+            try:
+                self._migrate(conn)
+                conn.commit()
+            except Exception:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
 
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:
@@ -186,6 +254,13 @@ class Database:
         }
         if "description_path" not in columns:
             conn.execute("ALTER TABLE applications ADD COLUMN description_path TEXT")
+        if "workflow_state" not in columns:
+            conn.execute(
+                "ALTER TABLE applications ADD COLUMN workflow_state TEXT NOT NULL DEFAULT 'NEW'"
+            )
+        for col_name in ("requisition_id", "resume_sha256", "fit_decision", "scam_status"):
+            if col_name not in columns:
+                conn.execute(f"ALTER TABLE applications ADD COLUMN {col_name} TEXT")
 
         # M1: Add reuse columns to resume_versions for existing DBs
         rv_columns = {
@@ -224,6 +299,24 @@ class Database:
         if "location" not in role_columns:
             conn.execute(
                 "ALTER TABLE roles ADD COLUMN location TEXT"
+            )
+
+        # Add resume_sha256 to verification_reports for existing DBs
+        vr_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(verification_reports)").fetchall()
+        }
+        if "resume_sha256" not in vr_columns:
+            conn.execute(
+                "ALTER TABLE verification_reports ADD COLUMN resume_sha256 TEXT DEFAULT ''"
+            )
+
+        # Add proposed_answers_json to approval_snapshots for existing DBs
+        as_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(approval_snapshots)").fetchall()
+        }
+        if "proposed_answers_json" not in as_columns:
+            conn.execute(
+                "ALTER TABLE approval_snapshots ADD COLUMN proposed_answers_json TEXT DEFAULT '{}'"
             )
 
     def save_application(
@@ -1534,3 +1627,317 @@ class Database:
                 "WHERE domain = ?",
                 (domain,),
             )
+
+    # ------------------------------------------------------------------
+    # State machine events & SHA-256 approval snapshots (Phase 1)
+    # ------------------------------------------------------------------
+
+    def get_workflow_state(self, application_id: int) -> str | None:
+        """Return the current workflow_state for *application_id*, or None if missing."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT workflow_state FROM applications WHERE id = ?",
+                (application_id,),
+            ).fetchone()
+            return str(row[0]) if row else None
+
+    def record_state_transition(
+        self,
+        *,
+        application_id: int,
+        from_state: str,
+        to_state: str,
+        actor: str = "system",
+        reason: str = "",
+        confirmation_evidence: str | None = None,
+        metadata_json: str | None = None,
+    ) -> int:
+        """Atomically persist an application_events row and update workflow_state."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO application_events (
+                    application_id, from_state, to_state, actor,
+                    reason, confirmation_evidence, metadata_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    application_id,
+                    from_state,
+                    to_state,
+                    actor,
+                    reason,
+                    confirmation_evidence,
+                    metadata_json,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE applications
+                SET workflow_state = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (to_state, application_id),
+            )
+            return cursor.lastrowid  # type: ignore[return-value]
+
+    def get_application_events(self, application_id: int) -> list[dict]:
+        """Return ordered workflow state transition events for *application_id*."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM application_events WHERE application_id = ? ORDER BY id ASC",
+                (application_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def save_approval_snapshot(
+        self,
+        snapshot,
+        *,
+        proposed_answers: dict[str, Any] | None = None,
+    ) -> int:
+        """Persist an ApprovalSnapshot after superseding any prior approved snapshots."""
+        from core.security_guard import assert_no_forbidden_secrets
+
+        answers = proposed_answers if proposed_answers is not None else {}
+        assert_no_forbidden_secrets(answers, context="proposed_answers")
+        answers_json = json.dumps(
+            answers, sort_keys=True, ensure_ascii=True, separators=(",", ":")
+        )
+
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE approval_snapshots
+                SET approval_status = 'superseded'
+                WHERE application_id = ? AND approval_status = 'approved'
+                """,
+                (snapshot.application_id,),
+            )
+            cursor = conn.execute(
+                """
+                INSERT INTO approval_snapshots (
+                    application_id, employer, job_title, job_url,
+                    resume_sha256, cover_letter_sha256, proposed_answers_sha256,
+                    proposed_answers_json, policy_version, snapshot_sha256,
+                    approval_status, approved_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot.application_id,
+                    snapshot.employer,
+                    snapshot.job_title,
+                    snapshot.job_url,
+                    snapshot.resume_sha256,
+                    snapshot.cover_letter_sha256,
+                    snapshot.proposed_answers_sha256,
+                    answers_json,
+                    snapshot.policy_version,
+                    snapshot.snapshot_sha256,
+                    snapshot.approval_status,
+                    snapshot.approved_at,
+                ),
+            )
+            return cursor.lastrowid  # type: ignore[return-value]
+
+    def get_latest_approval_snapshot(self, application_id: int):
+        """Fetch the most recent ApprovalSnapshot for *application_id*."""
+        from core.approval import ApprovalSnapshot
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT application_id, employer, job_title, job_url,
+                       resume_sha256, cover_letter_sha256, proposed_answers_sha256,
+                       policy_version, snapshot_sha256, approval_status, approved_at
+                FROM approval_snapshots
+                WHERE application_id = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (application_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            return ApprovalSnapshot(**dict(row))
+
+    def invalidate_approval_snapshots(self, application_id: int) -> int:
+        """Mark all approved snapshots for *application_id* as invalidated."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE approval_snapshots
+                SET approval_status = 'invalidated'
+                WHERE application_id = ? AND approval_status = 'approved'
+                """,
+                (application_id,),
+            )
+            return cursor.rowcount
+
+    def is_snapshot_consumed_or_revoked(self, snapshot_sha256: str) -> tuple[bool, str]:
+        """Return (True, reason) if *snapshot_sha256* was already consumed, superseded, or invalidated."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT approval_status FROM approval_snapshots
+                WHERE snapshot_sha256 = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (snapshot_sha256,),
+            ).fetchone()
+            if row is not None and row["approval_status"] != "approved":
+                return True, (
+                    f"Approval snapshot replay blocked: status is '{row['approval_status']}'"
+                )
+            ev = conn.execute(
+                """
+                SELECT id FROM application_events
+                WHERE to_state = 'SUBMISSION_ATTEMPTED' AND metadata_json LIKE ?
+                LIMIT 1
+                """,
+                (f"%{snapshot_sha256}%",),
+            ).fetchone()
+            if ev is not None:
+                return True, "Approval snapshot replay blocked: already used in a prior submission attempt"
+            return False, ""
+
+    def mark_approval_snapshot_consumed(self, snapshot_sha256: str) -> int:
+        """Mark an approved snapshot as single-use 'consumed' before external submit."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE approval_snapshots
+                SET approval_status = 'consumed'
+                WHERE snapshot_sha256 = ? AND approval_status = 'approved'
+                """,
+                (snapshot_sha256,),
+            )
+            return cursor.rowcount
+
+    # ------------------------------------------------------------------
+    # Verification reports, company research & workflow metadata (Phases 2-5)
+    # ------------------------------------------------------------------
+
+    def update_application_metadata(
+        self,
+        application_id: int,
+        *,
+        match_score: int | None = None,
+        resume_path: str | None = None,
+        cover_letter_path: str | None = None,
+        cover_letter_text: str | None = None,
+        requisition_id: str | None = None,
+        resume_sha256: str | None = None,
+        fit_decision: str | None = None,
+        scam_status: str | None = None,
+    ) -> None:
+        """Update selective workflow columns on an application row."""
+        updates: list[str] = []
+        params: list = []
+        fields = {
+            "match_score": match_score,
+            "resume_path": resume_path,
+            "cover_letter_path": cover_letter_path,
+            "cover_letter_text": cover_letter_text,
+            "requisition_id": requisition_id,
+            "resume_sha256": resume_sha256,
+            "fit_decision": fit_decision,
+            "scam_status": scam_status,
+        }
+        for col, val in fields.items():
+            if val is not None:
+                updates.append(f"{col} = ?")
+                params.append(val)
+        if not updates:
+            return
+        updates.append("updated_at = CURRENT_TIMESTAMP")
+        params.append(application_id)
+        with self._connect() as conn:
+            conn.execute(
+                f"UPDATE applications SET {', '.join(updates)} WHERE id = ?",
+                params,
+            )
+
+    def get_known_job_identities(self, limit: int = 500) -> list[tuple[int, dict]]:
+        """Return (application_id, identity_fields) pairs for deduplication."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, company, job_title, location, apply_url, requisition_id, external_id
+                FROM applications
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [(int(r["id"]), dict(r)) for r in rows]
+
+    def save_verification_report(
+        self,
+        application_id: int,
+        *,
+        passed: bool,
+        deterministic_passed: bool,
+        summary: str,
+        issues_json: str,
+        ats_report_json: str | None = None,
+        resume_sha256: str = "",
+    ) -> int:
+        """Persist a verification report for *application_id*."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO verification_reports (
+                    application_id, passed, deterministic_passed,
+                    resume_sha256, summary, issues_json, ats_report_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    application_id,
+                    1 if passed else 0,
+                    1 if deterministic_passed else 0,
+                    resume_sha256,
+                    summary,
+                    issues_json,
+                    ats_report_json,
+                ),
+            )
+            return cursor.lastrowid  # type: ignore[return-value]
+
+    def get_latest_verification_report(self, application_id: int) -> dict | None:
+        """Fetch the latest verification report dict for *application_id*."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM verification_reports WHERE application_id = ? ORDER BY id DESC LIMIT 1",
+                (application_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            d = dict(row)
+            d["passed"] = bool(d["passed"])
+            d["deterministic_passed"] = bool(d["deterministic_passed"])
+            return d
+
+    def save_company_research(
+        self,
+        *,
+        company: str,
+        official_domain: str,
+        report_json: str,
+    ) -> int:
+        """Persist a structured company research report."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO company_research (company, official_domain, report_json) VALUES (?, ?, ?)",
+                (company, official_domain, report_json),
+            )
+            return cursor.lastrowid  # type: ignore[return-value]
+
+    def get_company_research(self, company: str) -> dict | None:
+        """Return most recent persisted research for *company*, if any."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM company_research WHERE LOWER(company) = LOWER(?) ORDER BY id DESC LIMIT 1",
+                (company,),
+            ).fetchone()
+            return dict(row) if row else None

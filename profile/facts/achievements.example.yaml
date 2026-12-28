@@ -1,0 +1,13 @@
+# Example achievements facts (copy to profile/facts/achievements.yaml locally).
+facts:
+  - id: "ACH_001"
+    category: "achievement"
+    title: "Example Hackathon Finalist"
+    technologies: []
+    claims:
+      - id: "CLAIM_ACH_001"
+        text: "Selected as finalist in regional software engineering hackathon"
+        evidence:
+          - type: "certificate"
+            reference: "certificate-id-placeholder"
+        verified: false

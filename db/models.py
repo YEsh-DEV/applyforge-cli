@@ -18,6 +18,11 @@ class Application(BaseModel):
     cover_letter_text: str | None
     description_path: str | None
     status: str
+    workflow_state: str = "NEW"
+    requisition_id: str | None = None
+    resume_sha256: str | None = None
+    fit_decision: str | None = None
+    scam_status: str | None = None
     error_message: str | None
     applied_at: str
     updated_at: str
