@@ -1,34 +1,65 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
-name = "autoapply"
+name = "applyforge"
 version = "2.4.1"
-description = "Smart job application automation bot with desktop dashboard"
+description = "ApplyForge — local-first CLI and MCP job application toolkit with evidence-backed LaTeX/PDF tailoring and human-supervised safety gates"
+readme = "README.md"
 requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "Abhishek Mandapmalvi" },
+    { name = "ApplyForge Contributors" },
+]
+keywords = ["job-search", "cli", "mcp", "latex", "resume", "career"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
 dependencies = [
-    "flask==3.1.3",
-    "flask-socketio==5.6.1",
-    "playwright==1.58.0",
+    "click>=8.1",
+    "rich>=13.0",
     "pydantic==2.12.5",
-    "reportlab==4.4.10",
     "requests==2.32.5",
     "keyring==25.7.0",
-    "apscheduler==3.11.2",
     "httpx==0.28.1",
-    "python-engineio==4.13.1",
-    "python-socketio==5.16.1",
-    "gevent==25.9.1",
-    "gevent-websocket==0.10.1",
+    "reportlab==4.4.10",
     "jinja2==3.1.6",
     "PyPDF2==3.0.1",
     "python-docx==1.1.2",
-    "pywebview==5.3.2",
-    "pystray==0.19.5",
-    "Pillow==12.1.1",
     "mcp>=2.0.0",
     "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
+browser = [
+    "playwright==1.58.0",
+]
+desktop = [
+    "flask==3.1.3",
+    "flask-socketio==5.6.1",
+    "apscheduler==3.11.2",
+    "python-engineio==4.13.1",
+    "python-socketio==5.16.1",
+    "gevent==25.9.1",
+    "gevent-websocket==0.10.1",
+    "pywebview==5.3.2",
+    "pystray==0.19.5",
+    "Pillow==12.1.1",
+]
+all = [
+    "applyforge[browser,desktop]",
+]
 dev = [
+    "applyforge[all]",
     "pytest==9.0.2",
     "pytest-cov==7.0.0",
     "ruff>=0.11",
@@ -39,7 +70,14 @@ dev = [
     "pyinstaller>=6.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/YEsh-DEV/applyforge-cli"
+Repository = "https://github.com/YEsh-DEV/applyforge-cli"
+Issues = "https://github.com/YEsh-DEV/applyforge-cli/issues"
+
 [project.scripts]
+applyforge = "cli:main"
+applyforge-mcp = "mcp_server:main"
 autoapply = "cli:main"
 autoapply-mcp = "mcp_server:main"
 
@@ -47,9 +85,34 @@ autoapply-mcp = "mcp_server:main"
 
 [tool.setuptools]
 py-modules = ["cli", "mcp_server"]
+include-package-data = false
 
 [tool.setuptools.packages.find]
-include = ["bot*", "config*", "core*", "db*", "providers*", "routes*", "shell*"]
+include = [
+    "bot*",
+    "config*",
+    "core*",
+    "db*",
+    "profile*",
+    "providers*",
+    "routes*",
+    "shell*",
+    "templates*",
+]
+
+[tool.setuptools.package-data]
+templates = ["index.html", "latex/*.tex.j2"]
+profile = ["*.example.yaml", "facts/*.example.yaml"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["*.db", "*.db-journal", "*.pdf", "*.env", ".env*", "*.pem", "*.key"]
+profile = [
+    "profile.yaml",
+    "answer-memory.yaml",
+    "resumes/*",
+    "cover_letters/*",
+    "experiences/*",
+]
 
 # ─── Ruff ────────────────────────────────────────────────────────────────
 
@@ -77,11 +140,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "app_state", "bot", "config", "core", "db", "routes", "shell"]
+known-first-party = ["app", "app_state", "bot", "cli", "config", "core", "db", "mcp_server", "profile", "providers", "routes", "shell", "templates"]
 
-# ─── Pytest ──────────────────────────────────────────────────────────────
-
-# ─── mypy ─────────────────────────────────────────────────────────────
+# ─── mypy ────────────────────────────────────────────────────────────────
 
 [tool.mypy]
 python_version = "3.11"
