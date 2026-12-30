@@ -10,8 +10,9 @@ import json
 import logging
 import os
 from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 _logger = logging.getLogger(__name__)
 
@@ -216,6 +217,17 @@ class LatexConfig(BaseModel):
     margin: str = "0.75in"
 
 
+class BrowserConfig(BaseModel):
+    """Typed browser engine configuration using ApplyForge-owned profiles only."""
+
+    engine: Literal["chromium", "brave", "chrome"] = "chromium"
+    executable_path: str = ""
+    headless: bool | None = None
+    profile_dir: str = ""
+    launch_timeout_ms: int = Field(default=30000, ge=1000)
+    navigation_timeout_ms: int = Field(default=30000, ge=1000)
+
+
 class BotConfig(BaseModel):
     enabled_platforms: list[str] = ["linkedin", "indeed"]
     min_match_score: int = 75
@@ -236,11 +248,25 @@ class AppConfig(BaseModel):
     llm: LLMConfig = LLMConfig()
     resume_reuse: ResumeReuseConfig = ResumeReuseConfig()
     latex: LatexConfig = LatexConfig()
+    browser: BrowserConfig = BrowserConfig()
     company_blacklist: list[str] = []
     version: str = "2.0"
 
 
+def resolve_browser_env() -> dict[str, str]:
+    """Return APPLYFORGE_BROWSER* overrides from environment."""
+    return {
+        "engine": os.environ.get("APPLYFORGE_BROWSER", "").strip().lower(),
+        "executable_path": os.environ.get("APPLYFORGE_BROWSER_EXECUTABLE", "").strip(),
+        "headless": os.environ.get("APPLYFORGE_BROWSER_HEADLESS", "").strip().lower(),
+        "profile_dir": os.environ.get("APPLYFORGE_BROWSER_PROFILE", "").strip(),
+    }
+
+
 def get_data_dir() -> Path:
+    override = os.environ.get("APPLYFORGE_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
     return Path.home() / ".autoapply"
 
 
