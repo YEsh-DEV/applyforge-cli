@@ -447,7 +447,11 @@
     "invalid_filename": "Nombre de archivo inválido",
     "invalid_filename_detail": "Nombre de archivo inválido. Use solo letras, números, guiones, guiones bajos, espacios y extensión .txt",
     "content_required": "El contenido es requerido",
-    "file_not_found": "Archivo no encontrado"
+    "file_not_found": "Archivo no encontrado",
+    "compilation_failed": "Error en la compilación de LaTeX",
+    "invalid_request": "Solicitud inválida",
+    "pdflatex_not_found": "pdflatex no encontrado — compilación LaTeX no disponible",
+    "template_not_found": "Plantilla no encontrada"
   },
 
   "dashboard": {
@@ -569,6 +573,10 @@
     "col_job_types": "Tipos de Trabajo",
     "col_tags": "Etiquetas",
     "col_source": "Fuente",
+    "col_company": "Empresa",
+    "col_dates": "Fechas",
+    "col_job_title": "Título del Puesto",
+    "col_location": "Ubicación",
     "col_actions": "Acciones",
     "filter_all": "Todas las Categorías",
     "add_entry": "Agregar Entrada",
@@ -599,7 +607,19 @@
     "template": "Plantilla",
     "font_family": "Familia de Fuente",
     "font_size": "Tamaño de Fuente",
-    "margin": "Margen de Página"
+    "margin": "Margen de Página",
+    "builtin_badge": "Integrada",
+    "custom_badge": "Personalizada",
+    "default_badge": "Predeterminada",
+    "no_custom_templates": "Aún no hay plantillas personalizadas. Sube un archivo .tex para comenzar.",
+    "set_default": "Establecer como Predeterminada",
+    "template_deleted": "Plantilla eliminada",
+    "template_desc": "Descripción",
+    "template_name": "Nombre de la Plantilla",
+    "template_saved": "Plantilla guardada correctamente",
+    "templates_desc": "Sube tus propias plantillas de Overleaf/LaTeX (.tex). Usa variables Jinja2 como \\VAR{name}, \\VAR{email}, \\BLOCK{for entry in experience} para contenido dinámico.",
+    "templates_title": "Plantillas de Currículum",
+    "upload_template": "Subir Plantilla"
   },
 
   "builder": {

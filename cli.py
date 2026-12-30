@@ -28,6 +28,7 @@ from config.settings import (
     UserProfile,
     get_data_dir,
     load_config,
+    load_local_dotenv,
     resolve_env_api_key,
     save_config,
 )
@@ -103,6 +104,7 @@ def cli(ctx: click.Context, verbose: bool) -> None:
     """AutoApply CLI — job search, LaTeX tailoring, and assisted applications."""
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
+    load_local_dotenv()
     _setup_logging(verbose)
 
 
@@ -609,8 +611,6 @@ def apply_cmd(
     page = None
     if mode != "dry-run":
         cfg.bot.apply_mode = "watch" if mode in ("review", "watch") else "full_auto"
-        browser = BrowserManager(cfg)
-        page = browser.get_page()
 
     applied_count = 0
     try:
@@ -715,6 +715,10 @@ def apply_cmd(
                 continue
 
             held_result: list = []
+
+            if page is None:
+                browser = BrowserManager(cfg)
+                page = browser.get_page()
 
             def _do_controlled_submit() -> tuple[bool, str]:
                 res = applier_cls(page).apply(scored, resume_pdf, cl_text, cfg.profile)

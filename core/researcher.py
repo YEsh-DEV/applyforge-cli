@@ -134,9 +134,17 @@ _CULTURE_MARKERS: tuple[str, ...] = (
     "collaboration",
 )
 
-_SCRIPT_STYLE_RE = re.compile(r"<(?:script|style|noscript)\b[^>]*>.*?</(?:script|style|noscript)>", re.I | re.S)
+_SCRIPT_STYLE_RE = re.compile(
+    r"<(?:script|style|noscript|nav|header|footer)\b[^>]*>.*?</(?:script|style|noscript|nav|header|footer)>",
+    re.I | re.S,
+)
 _BLOCK_TAG_RE = re.compile(r"</?(?:p|div|li|br|h[1-6]|tr|section|article)\b[^>]*>", re.I)
 _TAG_RE = re.compile(r"<[^>]+>")
+_NAV_CHROME_RE = re.compile(
+    r"(?:^skip to (?:main )?content$|^toggle navigation$|\bprivacy policy\b|\bterms of service\b"
+    r"|\bcookie (?:policy|settings)\b|\ball rights reserved\b|\b\d+\s+of\s+\d+\b)",
+    re.I,
+)
 
 
 def _normalize_domain(domain_or_url: str) -> str:
@@ -201,7 +209,7 @@ def _strip_html_to_lines(raw_content: str) -> list[str]:
     lines: list[str] = []
     for raw_line in text.splitlines():
         cleaned = " ".join(raw_line.split()).strip()
-        if len(cleaned) >= 20:
+        if len(cleaned) >= 20 and not _NAV_CHROME_RE.search(cleaned):
             lines.append(cleaned)
     return lines
 

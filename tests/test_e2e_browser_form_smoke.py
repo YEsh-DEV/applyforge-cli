@@ -171,6 +171,9 @@ class TestHeadlessChromiumE2EFormInspection:
 
 class TestFlaskAppHealthSmoke:
     def test_flask_ui_and_api_smoke(self, tmp_path, monkeypatch):
+        import app_state
+
+        prev_token = app_state.api_token
         monkeypatch.setattr("config.settings.get_data_dir", lambda: tmp_path)
         monkeypatch.setattr("routes.profile.get_data_dir", lambda: tmp_path)
         (tmp_path / "profile" / "experiences").mkdir(parents=True, exist_ok=True)
@@ -178,12 +181,15 @@ class TestFlaskAppHealthSmoke:
 
         from app import create_app
 
-        app, _ = create_app()
-        app.config["TESTING"] = True
-        with app.test_client() as client:
-            assert client.get("/").status_code == 200
-            loc = client.get("/api/locales")
-            assert loc.status_code == 200
-            assert "en" in loc.get_json()["available"]
-            apps = client.get("/api/applications")
-            assert apps.status_code == 200
+        try:
+            app, _ = create_app()
+            app.config["TESTING"] = True
+            with app.test_client() as client:
+                assert client.get("/").status_code == 200
+                loc = client.get("/api/locales")
+                assert loc.status_code == 200
+                assert "en" in loc.get_json()["available"]
+                apps = client.get("/api/applications")
+                assert apps.status_code == 200
+        finally:
+            app_state.api_token = prev_token
