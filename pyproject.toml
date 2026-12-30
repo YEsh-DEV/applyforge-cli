@@ -97,10 +97,12 @@ include = [
     "providers*",
     "routes*",
     "shell*",
+    "skills*",
     "templates*",
 ]
 
 [tool.setuptools.package-data]
+skills = ["applyforge/SKILL.md", "applyforge/references/*.md"]
 templates = ["index.html", "latex/*.tex.j2"]
 profile = ["*.example.yaml", "facts/*.example.yaml"]
 

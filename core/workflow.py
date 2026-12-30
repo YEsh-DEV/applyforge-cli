@@ -37,13 +37,26 @@ from db.database import Database
 from providers.manual_handoff import ManualHandoffProvider
 
 
-def _resolve_user_paths(data_dir: Path | None = None) -> tuple[Path, Path, Path]:
-    """Resolve (profile_yaml, facts_dir, answer_memory_yaml), preferring local profile/ if populated."""
-    local_root = Path("profile")
-    has_local_facts = (local_root / "facts").exists() and any(
-        not p.name.endswith(".example.yaml") for p in (local_root / "facts").glob("*.yaml")
+def _is_populated_profile_dir(root: Path) -> bool:
+    facts_dir = root / "facts"
+    has_facts = facts_dir.exists() and any(
+        not p.name.endswith(".example.yaml") for p in facts_dir.glob("*.yaml")
     )
-    if (local_root / "profile.yaml").exists() or has_local_facts:
+    return (root / "profile.yaml").exists() or (root / "answer-memory.yaml").exists() or has_facts
+
+
+def _resolve_user_paths(data_dir: Path | None = None) -> tuple[Path, Path, Path]:
+    """Resolve (profile_yaml, facts_dir, answer_memory_yaml).
+
+    Explicit populated ``data_dir/profile`` takes precedence (supporting
+    ``APPLYFORGE_DATA_DIR`` and isolated tests), then local ``./profile`` if
+    populated, otherwise ``~/.autoapply/profile``.
+    """
+    data_profile = (data_dir / "profile") if data_dir is not None else None
+    local_root = Path("profile")
+    if data_profile is not None and _is_populated_profile_dir(data_profile):
+        base = data_profile
+    elif _is_populated_profile_dir(local_root):
         base = local_root
     else:
         base = (data_dir or Path.home() / ".autoapply") / "profile"
