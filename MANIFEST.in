@@ -1,0 +1,35 @@
+include LICENSE
+include README.md
+include pyproject.toml
+include .env.example
+include requirements.txt
+include cli.py
+include mcp_server.py
+
+include templates/__init__.py
+include templates/index.html
+include templates/latex/*.tex.j2
+
+recursive-include bot *.py
+recursive-include config *.py
+recursive-include core *.py
+recursive-include db *.py
+recursive-include providers *.py
+recursive-include routes *.py
+recursive-include shell *.py
+
+# Exclude runtime data, secrets, build artifacts, and real user profiles
+global-exclude *.py[cod] __pycache__ .DS_Store Thumbs.db
+global-exclude *.db *.db-journal *.pdf *.pem *.key .env .env.*
+prune profile
+prune data
+prune applications
+prune browser_profile
+prune logs
+prune dist
+prune build
+
+# Re-include only sanitized example profile schemas
+include profile/__init__.py
+include profile/*.example.yaml
+include profile/facts/*.example.yaml
