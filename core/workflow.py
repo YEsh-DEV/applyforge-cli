@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from config.settings import restrict_local_permissions
 from core.answer_memory import load_answer_memory
 from core.approval import create_approval_snapshot, sha256_bytes, sha256_text
 from core.claim_provenance import attach_provenance, render_verified_package
@@ -63,8 +64,47 @@ def _resolve_user_paths(data_dir: Path | None = None) -> tuple[Path, Path, Path]
     return base / "profile.yaml", base / "facts", base / "answer-memory.yaml"
 
 
+def _restrict_non_example_yaml(path: Path) -> None:
+    """Restrict permissions on user YAML files without ever touching .example.yaml templates."""
+    if path.exists() and not path.name.endswith(".example.yaml"):
+        restrict_local_permissions(path, is_dir=False)
+
+
+def _restrict_package_outputs(paths: dict[str, Any], bundle_path: Path | None = None) -> None:
+    """Restrict user-layer directories (0o700) and generated outputs (0o600)."""
+    resume_pdf_raw = paths.get("resume_pdf_path")
+    if resume_pdf_raw:
+        res_dir = Path(resume_pdf_raw).parent
+        profile_dir = res_dir.parent
+        data_root = profile_dir.parent
+        for d in (
+            data_root,
+            profile_dir,
+            profile_dir / "experiences",
+            res_dir,
+            profile_dir / "cover_letters",
+        ):
+            restrict_local_permissions(d, is_dir=True)
+
+    for key in (
+        "resume_md_path",
+        "resume_tex_path",
+        "resume_pdf_path",
+        "cover_letter_txt_path",
+        "cover_letter_tex_path",
+        "cover_letter_pdf_path",
+    ):
+        val = paths.get(key)
+        if val:
+            restrict_local_permissions(Path(val), is_dir=False)
+
+    if bundle_path is not None:
+        restrict_local_permissions(bundle_path, is_dir=False)
+
+
 def _load_optional_profile(profile_path: Path | None) -> ProfileDocument | None:
     if profile_path and profile_path.exists():
+        _restrict_non_example_yaml(profile_path)
         loaded = load_yaml_document(profile_path, ProfileDocument)
         return loaded if isinstance(loaded, ProfileDocument) else None
     return None
@@ -72,12 +112,20 @@ def _load_optional_profile(profile_path: Path | None) -> ProfileDocument | None:
 
 def _load_optional_fact_bank(facts_dir: Path | None) -> FactBank | None:
     if facts_dir and facts_dir.exists():
+        has_user_yaml = False
+        for yaml_path in facts_dir.glob("*.yaml"):
+            if not yaml_path.name.endswith(".example.yaml"):
+                has_user_yaml = True
+                restrict_local_permissions(yaml_path, is_dir=False)
+        if has_user_yaml:
+            restrict_local_permissions(facts_dir, is_dir=True)
         return load_fact_bank(facts_dir)
     return None
 
 
 def _load_optional_answer_memory(memory_path: Path | None) -> AnswerMemoryDocument | None:
     if memory_path and memory_path.exists():
+        _restrict_non_example_yaml(memory_path)
         return load_answer_memory(memory_path)
     return None
 
@@ -297,9 +345,9 @@ def prepare_application_package(
         )
         bundle_dict = bundle.model_dump(mode="json")
         resume_hash = bundle.metadata.resume_sha256
-        Path(paths["resume_pdf_path"]).with_suffix(".bundle.json").write_text(
-            bundle.model_dump_json(indent=2), encoding="utf-8"
-        )
+        bundle_path = Path(paths["resume_pdf_path"]).with_suffix(".bundle.json")
+        bundle_path.write_text(bundle.model_dump_json(indent=2), encoding="utf-8")
+        _restrict_package_outputs(paths, bundle_path)
     else:
         paths = render_latex_package(
             company=app.company,
@@ -311,6 +359,7 @@ def prepare_application_package(
             data_dir=data_dir,
         )
         resume_hash = sha256_bytes(Path(paths["resume_pdf_path"]).read_bytes())
+        _restrict_package_outputs(paths)
 
     db.update_application_metadata(
         application_id,

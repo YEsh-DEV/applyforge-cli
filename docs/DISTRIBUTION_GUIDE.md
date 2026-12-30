@@ -161,6 +161,29 @@ applyforge doctor
 
 On Windows PowerShell, use `Copy-Item` instead of `cp`.
 
+### Local Storage Security (`Gitignored != Encrypted`)
+
+Local user files (YAMLs, SQLite databases, generated resumes/bundles, and Playwright browser profiles) are excluded from Git **and** hardened locally, but they are **not** individually encrypted at rest:
+
+- **Restrictive POSIX Permissions:** On Linux and macOS, ApplyForge enforces `0700` permissions on local data/profile directories (`~/.autoapply/`, `profile/`, `resumes/`, `cover_letters/`, `experiences/`) and `0600` permissions on sensitive files (`config.json`, `autoapply.db`, `.bundle.json`, generated documents, and user YAMLs — never touching `*.example.yaml` templates). On filesystems without POSIX `chmod` semantics, permission updates fail open safely.
+- **OS Keyring for Secrets:** API keys are stored via the OS Keyring rather than plaintext config files wherever supported.
+- **Full-Disk Encryption:** Enable **FileVault** (macOS), **BitLocker** (Windows), or **LUKS** (Linux) to protect local SQLite databases, YAML profiles, and browser session profiles at rest.
+- **Manual Backups Outside Cloud Sync:** Store manual backups of `profile/` and `~/.autoapply/` on encrypted local media rather than inside cloud-synced folders (Dropbox, iCloud Drive, OneDrive, Google Drive).
+
+### Installing Agent Skills & Conflict Protection
+
+Install the canonical skill bundle (`skills/applyforge/`) into Codex CLI, Claude Code, and OpenCode without overwriting local customizations:
+
+```bash
+# Safe default: aborts with status="conflict" if destination files were customized
+applyforge install-skills --target all --scope project
+
+# Explicitly overwrite modified or extra destination files
+applyforge install-skills --target all --scope project --force
+```
+
+Equivalent standalone module invocation: `python -m core.skill_installer --target all --scope project [--force]`.
+
 ---
 
 ## 6. Local STDIO MCP Configurations

@@ -18,6 +18,13 @@ from typing import Any, Literal
 SkillTarget = Literal["codex", "claude", "opencode"]
 TargetChoice = Literal["codex", "claude", "opencode", "all"]
 InstallScope = Literal["project", "user"]
+TargetStatus = Literal[
+    "installed",
+    "would_install",
+    "already_canonical",
+    "already_up_to_date",
+    "conflict",
+]
 
 SKILL_NAME = "applyforge"
 
@@ -41,7 +48,8 @@ class InstalledTargetSummary:
     file_count: int
     files: tuple[str, ...]
     dry_run: bool
-    status: Literal["installed", "would_install", "already_canonical"]
+    status: TargetStatus
+    conflicting_files: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize summary to a JSON-friendly dictionary."""
@@ -154,6 +162,56 @@ def resolve_target_destination(
     return root / rel
 
 
+def _detect_conflicts(
+    source_dir: Path,
+    destination: Path,
+    rel_files: list[Path],
+) -> tuple[bool, tuple[str, ...]]:
+    """Inspect *destination* against *source_dir* without modifying files.
+
+    Returns ``(is_up_to_date, conflicting_rel_paths)``.
+    Conflicts include extra files in *destination* not present in *rel_files*
+    and existing canonical files whose contents differ from *source_dir*.
+    """
+    if not destination.exists() and not destination.is_symlink():
+        return False, ()
+
+    if destination.is_symlink() or not destination.is_dir():
+        return False, (".",)
+
+    canonical_set = {rel.as_posix(): rel for rel in rel_files}
+    conflicts: list[str] = []
+    existing_files: dict[str, Path] = {}
+
+    for item in sorted(destination.rglob("*")):
+        if item.is_symlink() and not item.is_dir():
+            rel_posix = item.relative_to(destination).as_posix()
+            if not any(part in _IGNORED_NAMES for part in Path(rel_posix).parts):
+                conflicts.append(rel_posix)
+            continue
+        if not item.is_file():
+            continue
+        rel = item.relative_to(destination)
+        if any(part in _IGNORED_NAMES for part in rel.parts) or item.suffix == ".pyc":
+            continue
+        rel_posix = rel.as_posix()
+        existing_files[rel_posix] = item
+        if rel_posix not in canonical_set:
+            conflicts.append(rel_posix)
+
+    for rel_posix, rel in canonical_set.items():
+        dst_file = existing_files.get(rel_posix)
+        if dst_file is not None and dst_file.read_bytes() != (source_dir / rel).read_bytes():
+            conflicts.append(rel_posix)
+
+    unique_conflicts = tuple(sorted(set(conflicts)))
+    if unique_conflicts:
+        return False, unique_conflicts
+
+    is_up_to_date = all(rel_posix in existing_files for rel_posix in canonical_set)
+    return is_up_to_date, ()
+
+
 def _sync_directory(source_dir: Path, destination: Path, rel_files: list[Path]) -> None:
     """Replace *destination* cleanly with exact files from *source_dir*."""
     if destination.is_symlink():
@@ -176,6 +234,7 @@ def install_skill(
     home_dir: Path | str | None = None,
     source_dir: Path | str | None = None,
     dry_run: bool = False,
+    force: bool = False,
 ) -> InstallRunSummary:
     """Install the canonical ApplyForge skill into one or more CLI target directories."""
     canonical_src = find_canonical_skill_dir(source_dir)
@@ -202,6 +261,38 @@ def install_skill(
                     files=rel_strs,
                     dry_run=dry_run,
                     status="already_canonical",
+                )
+            )
+            continue
+
+        is_up_to_date, conflicts = _detect_conflicts(canonical_src, dest, rel_files)
+        if conflicts and not force:
+            summaries.append(
+                InstalledTargetSummary(
+                    target=tgt,
+                    scope=scope,
+                    source_dir=str(canonical_src),
+                    destination=str(dest),
+                    file_count=0,
+                    files=(),
+                    dry_run=dry_run,
+                    status="conflict",
+                    conflicting_files=conflicts,
+                )
+            )
+            continue
+
+        if is_up_to_date and not force:
+            summaries.append(
+                InstalledTargetSummary(
+                    target=tgt,
+                    scope=scope,
+                    source_dir=str(canonical_src),
+                    destination=str(dest),
+                    file_count=len(rel_files),
+                    files=rel_strs,
+                    dry_run=dry_run,
+                    status="already_up_to_date",
                 )
             )
             continue
@@ -268,6 +359,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Preview planned skill sync without writing or deleting files.",
     )
     parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite customized or conflicting files in destination skill directories.",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         dest="json_output",
@@ -286,6 +382,7 @@ def main(argv: list[str] | None = None) -> int:
         project_dir=args.project_dir,
         source_dir=args.source_dir,
         dry_run=args.dry_run,
+        force=args.force,
     )
     if args.json_output:
         print(json.dumps(summary.to_dict(), indent=2))
@@ -293,9 +390,14 @@ def main(argv: list[str] | None = None) -> int:
         mode = "DRY RUN" if summary.dry_run else "INSTALLED"
         print(f"[{mode}] skill={summary.skill} scope={summary.scope} source={summary.source_dir}")
         for item in summary.targets:
+            conflict_suffix = (
+                f", conflicts={list(item.conflicting_files)}; pass --force to overwrite"
+                if item.conflicting_files
+                else ""
+            )
             print(
                 f"  - {item.target}: {item.destination} "
-                f"({item.file_count} files, status={item.status})"
+                f"({item.file_count} files, status={item.status}{conflict_suffix})"
             )
     return 0
 

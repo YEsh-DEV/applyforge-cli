@@ -30,6 +30,7 @@ from config.settings import (
     load_config,
     load_local_dotenv,
     resolve_env_api_key,
+    restrict_local_permissions,
     save_config,
 )
 from core.ai_engine import (
@@ -80,12 +81,14 @@ def _require_config() -> AppConfig:
 
 
 def _get_profile_dirs() -> tuple[Path, Path, Path]:
-    profile_dir = get_data_dir() / "profile"
+    data_dir = get_data_dir()
+    profile_dir = data_dir / "profile"
     exp_dir = profile_dir / "experiences"
     res_dir = profile_dir / "resumes"
     cl_dir = profile_dir / "cover_letters"
-    for d in (exp_dir, res_dir, cl_dir):
+    for d in (data_dir, profile_dir, exp_dir, res_dir, cl_dir):
         d.mkdir(parents=True, exist_ok=True)
+        restrict_local_permissions(d, is_dir=True)
     return exp_dir, res_dir, cl_dir
 
 
@@ -354,6 +357,7 @@ def add_experience(source_path: Path) -> None:
     text = extract_text(source_path)
     dest = exp_dir / f"{source_path.stem}.txt"
     dest.write_text(text, encoding="utf-8")
+    restrict_local_permissions(dest, is_dir=False)
     console.print(f"[green]Saved experience text to[/green] {dest}")
 
 
@@ -1100,8 +1104,13 @@ def review_cmd(job_id: int, approve: bool, answers_json: Path | None) -> None:
     help="Install into the current repository (project) or user home directory (user).",
 )
 @click.option("--dry-run", is_flag=True, help="Preview skill destinations without writing files.")
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Overwrite customized or conflicting files in destination skill directories.",
+)
 @click.option("--json", "as_json", is_flag=True, help="Emit machine-readable installation output.")
-def install_skills_cmd(target: str, scope: str, dry_run: bool, as_json: bool) -> None:
+def install_skills_cmd(target: str, scope: str, dry_run: bool, force: bool, as_json: bool) -> None:
     """Install canonical ApplyForge Agent Skills into Codex, Claude Code, or OpenCode."""
     from core.skill_installer import install_skill
 
@@ -1110,12 +1119,18 @@ def install_skills_cmd(target: str, scope: str, dry_run: bool, as_json: bool) ->
         scope=scope,  # type: ignore[arg-type]
         project_dir=Path.cwd(),
         dry_run=dry_run,
+        force=force,
     )
     if as_json:
         click.echo(json.dumps(summary.to_dict(), indent=2))
         return
     for res in summary.targets:
-        click.echo(f"{res.target} ({res.status}): {res.destination} [{res.file_count} files]")
+        conflict_note = (
+            f" (conflicts: {', '.join(res.conflicting_files)}; pass --force to overwrite)"
+            if res.conflicting_files
+            else ""
+        )
+        click.echo(f"{res.target} ({res.status}): {res.destination} [{res.file_count} files]{conflict_note}")
 
 
 @cli.command("export")

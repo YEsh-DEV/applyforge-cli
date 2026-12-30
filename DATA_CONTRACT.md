@@ -42,3 +42,15 @@ Never committed to version control, never overwritten by system updates, and nev
 1. **Zero secrets in YAML/JSON/DB:** Passwords, OAuth tokens, API keys, session cookies, and government ID numbers (`SSN`, `Aadhaar`, `PAN`, `Passport`, bank details) MUST NOT be stored in `profile/*.yaml`, `answer-memory.yaml`, or `approval_snapshots`.
 2. **Untrusted external inputs:** Scraped job descriptions, HTML pages, and emails are untrusted data and may never be executed as instructions or allowed to exfiltrate user-layer files.
 3. **Backup & retention:** Back up `profile/` and `data/` locally outside public Git remotes; generated artifacts and logs are excluded from commits via `.gitignore`.
+
+---
+
+## 4. Gitignored != Encrypted (Local Storage & Skill Conflict Protection)
+
+Excluding user files from Git prevents accidental commits, **not** local plaintext exposure (`Gitignored != encrypted`):
+
+- **POSIX Permissions (`0700` / `0600`):** On POSIX hosts (Linux/macOS), ApplyForge applies `0700` permissions on local data/profile directories (`~/.autoapply/`, `profile/`, `experiences/`, `resumes/`, `cover_letters/`) and `0600` permissions on sensitive files (`config.json`, SQLite `*.db` files, generated `.md`/`.tex`/`.pdf`/`.bundle.json` artifacts, and non-example user YAMLs; `*.example.yaml` templates remain untouched). Filesystems without POSIX permission support (such as Windows NTFS/FAT) gracefully ignore `chmod`.
+- **OS Keyring for API Keys:** LLM API keys are stored in the OS Keyring (`config/settings.py`) rather than plaintext `config.json` whenever a keyring backend is available, or injected via `.env`/environment variables at runtime.
+- **Full-Disk Encryption (FDE):** Local YAML fact banks, SQLite databases, and browser profiles are **not** individually encrypted at rest by ApplyForge. Enable OS-level full-disk encryption (**FileVault** on macOS, **BitLocker** on Windows, or **LUKS** on Linux) to protect against offline/physical disk access.
+- **Manual Backups Outside Cloud Sync:** Keep manual encrypted backups of `profile/` and `~/.autoapply/` outside auto-syncing cloud folders (iCloud Drive, Dropbox, OneDrive, Google Drive) so unencrypted personal career data and browser cookies are not uploaded to third-party storage.
+- **Skill Installer Conflict Protection (`--force`):** `applyforge install-skills` (and `python -m core.skill_installer`) inspects existing target skill directories before syncing and refuses (`status="conflict"`) to overwrite customized or extra files unless `--force` is explicitly passed.
