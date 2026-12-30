@@ -371,3 +371,38 @@ class TestManualHandoffProvider:
         }
         assert len(payload.unresolved_questions) == 2
         assert {q["field_id"] for q in payload.unresolved_questions} == {"auth", "unknown_q"}
+
+    def test_nav_chrome_filtered_and_first_last_name_classified(self):
+        report = research_company(
+            "Discord",
+            official_domain="discord.com",
+            fetched_pages={
+                "https://discord.com/careers": (
+                    "<nav>Skip to main content</nav>"
+                    "<p>Skip to main content</p>"
+                    "<p>Privacy Policy and Terms of Service for visitors.</p>"
+                    "<p>Discord builds low-latency voice, video, and distributed messaging infrastructure.</p>"
+                )
+            },
+        )
+        texts = [c.claim for c in report.claims]
+        assert not any("Skip to main content" in t for t in texts)
+        assert not any("Privacy Policy" in t for t in texts)
+        assert any("distributed messaging infrastructure" in t for t in texts)
+
+        plan = build_form_plan(
+            [
+                {"field_id": "first_name", "label": "First Name", "type": "text"},
+                {"field_id": "last_name", "label": "Last Name", "type": "text"},
+            ],
+            portal="greenhouse",
+            job_url="https://job-boards.greenhouse.io/discord/jobs/1",
+            profile=_sample_profile(),
+        )
+        by_id = {d.field_id: d for d in plan.drafts}
+        assert by_id["first_name"].semantic_type == "first_name"
+        assert by_id["first_name"].proposed_value == "Asha"
+        assert by_id["first_name"].state == AnswerState.VERIFIED
+        assert by_id["last_name"].semantic_type == "last_name"
+        assert by_id["last_name"].proposed_value == "Rao"
+        assert by_id["last_name"].state == AnswerState.VERIFIED
