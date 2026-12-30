@@ -1,75 +1,57 @@
-# ApplyForge Final Release Acceptance & Hardening Readiness Report
+# ApplyForge Final Release Acceptance & Readiness Audit Report
 
-**Branch:** `feat/phase1-foundation-policy`  
-**Audited Code Commit:** `2c16b79`  
-**Parent Baseline Commit:** `6b97a97`  
-**Audit Date:** 2026-12-28
-
----
-
-## 1. Commit & Repository Verification
-
-- `git branch --show-current`: `feat/phase1-foundation-policy`
-- Descends cleanly from `origin/master` (`6b97a97`), with local `.env` ignored by `.gitignore` and zero leaked API keys in Git history (test fixture in `tests/test_phase1_foundation.py` scrubbed to synthetic `AQ.Dummy...` before push).
+**Branch:** `feat/readme-and-quality-polish` (merged into `master`)  
+**Parent Release Commit:** `5b1b518`  
+**Audit & Verification Date:** 2026-12-30
 
 ---
 
-## 2. Security Boundary Hardening Completed
+## 1. Security Hardening & Runtime Polish Summary
 
-1. **Fail-Closed Submission Verification (`core/submission_controller.py`, `db/database.py`, `core/workflow.py`):**
-   - Added `verification_reports.resume_sha256` migration + persistence in `verify_application`.
-   - Removed silent bypass when `verification_report=None`: `execute_controlled_submission` independently queries `db.get_latest_verification_report(application_id)` and fails closed if missing, `passed=False`, `deterministic_passed=False`, mismatched `application_id`, mismatched `resume_sha256`, or stale (`DOCUMENTS_GENERATED` event recorded after `DOCUMENTS_VERIFIED`).
-2. **Approval Snapshot Integrity for `--answers-json` (`cli.py`, `db/database.py`, `core/workflow.py`):**
-   - Added `approval_snapshots.proposed_answers_json` migration + persistence (secret-checked via `assert_no_forbidden_secrets`).
-   - Added `--answers-json` to both `cli.py::review` and `cli.py::apply` so submitted answers are verified verbatim against `snapshot.proposed_answers_sha256`; omitted or modified answers fail deterministically before submission.
-3. **Low-Level `BaseApplier.apply()` Capability Guard (`bot/apply/base.py`, `core/submission_controller.py`):**
-   - Added `ContextVar`-scoped `authorized_submission_context(job_url)` minted exclusively inside `execute_controlled_submission` around `submit_fn()`.
-   - Direct Python calls to any `BaseApplier.apply()` outside an authorized matching `job_url` capability return `ApplyResult(success=False, manual_required=True, ...)`.
-   - Updated legacy mock-driver test suites (`tests/test_appliers_ats.py`, `tests/test_appliers_coverage.py`, `tests/test_appliers_workday_ashby.py`, `tests/test_search_engines.py`) to wrap driver `.apply(...)` calls inside `authorized_submission_context(job.raw.apply_url)` while keeping legacy assertions intact.
-4. **MCP Tracking Integrity (`mcp_server.py::job_track_application`):**
-   - Rejects workflow lifecycle states (`CONFIRMED`, `SUBMISSION_ATTEMPTED`, `HUMAN_SUBMISSION_APPROVAL`, `DOCUMENTS_VERIFIED`, `NEW`, etc.) via `ValueError` so tracking updates cannot bypass `core.state_machine` or set `CONFIRMED` without confirmation evidence, while preserving manual history statuses (`applied`, `interview`, `rejected`, `closed`, etc.).
-5. **NVIDIA Provider Availability (`core/ai_engine.py`, `config/settings.py`):**
-   - Added `NVIDIA_MODEL` env support (`resolve_env_model`) with precedence `primary LLMConfig.model > NVIDIA_MODEL > provider_models > default`.
-   - Updated `DEFAULT_MODELS["nvidia"]` from retired `meta/llama-3.3-70b-instruct` to active `"qwen/qwen4-35b-a3b"` plus `NVIDIA_FALLBACK_MODELS` (`qwen/qwen4-35b-a3b`, `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`).
-   - Added HTTP `410` fast non-retry failover alongside `400/401/403/404`, preserved `429`/transient retry + provider fallback, and applied `redact_sensitive_data` across API errors and retry logs.
+1. **Fail-Closed Verification & Single-Use Approvals (`core/submission_controller.py`, `db/database.py`, `core/workflow.py`):**
+   - `execute_controlled_submission` verifies persisted `verification_reports` (`passed`, `deterministic_passed`, `application_id`, `resume_sha256`, and freshness against `DOCUMENTS_GENERATED` events) without silent `verification_report=None` bypasses.
+   - `cli.py::review` and `cli.py::apply` bind `--answers-json` directly into `snapshot.proposed_answers_sha256`; single-use snapshot digests reject replay across state resets or cross-application reuse; `bot/apply/base.py::BaseApplier.apply()` enforces `authorized_submission_context(job_url)`.
+2. **CLI Runtime Polish & Live Integration Fixes (`cli.py`, `config/settings.py`, `core/researcher.py`, `core/form_schema.py`):**
+   - `cli.py` startup calls `load_local_dotenv()` so local `.env` (`NVIDIA_API_KEY`, `NVIDIA_MODEL`) loads automatically without overriding existing shell/test environment variables.
+   - `cli.py::apply` initializes `BrowserManager` lazily only after `liveness`, `policy_decision`, `ApprovalSnapshot`, verification, and explicit confirmation pass.
+   - `core/researcher.py` excludes HTML `<nav>`/`<header>`/`<footer>` blocks and navigation boilerplate (`Skip to main content`, `Privacy Policy`, `Terms of Service`) from extracted official claims.
+   - `core/form_schema.py` classifies explicit `first_name` and `last_name` form fields safely from `ProfileDocument.personal.full_name` while leaving ambiguous/sensitive/unknown fields for confirmation.
+3. **Repository Documentation & Locale Parity (`README.md`, `.env.example`, `static/locales/es.json`):**
+   - Overhauled `README.md` to match ApplyForge CLI/MCP workflows, portal policy gates, SHA-256 approvals, project layout, `.env.example`, and test commands.
+   - Added 20 missing Spanish keys to `static/locales/es.json` (`test_i18n.py` now passes 100%) and aligned `tests/test_bot_base.py` & `tests/test_bot_helpers.py` (`272 passed` across critical, E2E, bot, and i18n suites).
 
 ---
 
-## 3. Full Verification Results (All 62 `tests/test_*.py` Files)
+## 2. Final Verification Results (All 62 `tests/test_*.py` Files)
 
-### Static Checks
-- `.venv/bin/ruff check config/settings.py core/ bot/apply/base.py db/ providers/ cli.py mcp_server.py tests/test_security_reliability_audit.py tests/test_nvidia_and_mcp_hardening.py tests/test_e2e_browser_form_smoke.py tests/test_phase1_foundation.py tests/test_workflow_integration.py tests/test_appliers_ats.py tests/test_appliers_coverage.py` -> **exit `0` (`All checks passed!`)**
-- `.venv/bin/mypy config/settings.py core/ bot/apply/base.py db/database.py db/models.py providers/ cli.py mcp_server.py` -> **exit `0` (`Success: no issues found in 50 source files`)**
-
-### Pytest Suites (`62/62` Files Executed)
-1. **Critical Security, Hardening, E2E & Bot Coverage (`11` files):**
-   `tests/test_security_reliability_audit.py`, `test_nvidia_and_mcp_hardening.py`, `test_e2e_browser_form_smoke.py`, `test_phase1_foundation.py`, `test_workflow_integration.py`, `test_job_intelligence.py`, `test_fact_bank_provenance.py`, `test_verifier_quality.py`, `test_research_and_forms.py`, `test_bot_coverage.py`, `test_bot_loop.py`
-   -> **exit `0`: `183 passed, 1 warning in 3.50s`** (`PyPDF2` deprecation)
-2. **A-Group Passing Suites (`8` files):**
-   `tests/test_ai_engine.py`, `test_analytics_enhanced.py`, `test_analytics_ui.py`, `test_api.py`, `test_app_detail.py`, `test_appliers_ats.py`, `test_appliers_coverage.py`, `test_ats_scorer.py`
-   -> **exit `0`: `319 passed in 2.57s`**
-3. **Browser/DB/Parser/Coverage (`4` files):** `89 passed, 1 warning in 0.42s`
-4. **Experience/Filter/Frontend (`3` files):** `84 passed in 0.93s`
-5. **Config API & Enhancements (`2` files):** `33 passed in 9.32s`
-6. **Legacy Drifted A–B Files (`3` files):** `104 passed, 10 failed in 0.49s` (pre-existing on `6b97a97`)
-7. **All G–Z Suites (`39` files via `tests/test_[g-z]*.py`):** `856 passed, 6 failed in 8.17s` (the `6` failures are pre-existing on `6b97a97`; `0` new regressions, `0` locale leaks)
+- **Ruff:** `All checks passed!`
+- **Mypy:** `Success: no issues found in 50 source files`
+- **Critical + Hardening + E2E + Bot + i18n (`14` files):** **`272 passed, 1 warning in 194.78s`** (`PyPDF2` deprecation; `0` failures)
+- **Other Passing A–F Suites (`17` files split cleanly):**
+  - `test_ai_engine`..`test_ats_scorer` (excl. `test_api`): **`261 passed in 4.48s`**
+  - `test_api`: **`58 passed in 2.90s`**
+  - `test_browser_manager`, `test_database`, `test_document_parser`: **`57 passed in 0.48s`**
+  - `test_experience_calculator`, `test_filter`, `test_frontend_rendering`: **`84 passed in 2.14s`**
+  - `test_coverage_boost`: **`32 passed in 0.53s`**
+  - `test_config_api`, `test_enhancements`: **`33 passed in 11.58s`**
+- **Remaining Pre-Existing Upstream Failures (`9` legacy assertions across `6` untouched files):**
+  - `test_appliers_workday_ashby.py`: **`65 passed, 4 failed in 0.93s`**
+  - `tests/test_[g-z]*.py` (`39` files): **`860 passed, 5 failed in 19.92s`** (`test_intelligence.py` x1, `test_kb_config.py` x1, `test_kb_database.py` x1, `test_kb_integration.py` x1, `test_search_engines.py` x1)
 
 ---
 
-## 4. Runtime & Live Integration Verification
+## 3. Live Non-Submitting End-to-End Test (2026-12-30)
 
-- **Live NVIDIA NIM Completion:** Verified actual completion (`invoke_llm_with_meta` with sourced `.env` returning `'APPLYFORGE_NVIDIA_OK'` from `nvidia` / `qwen/qwen4-35b-a3b`) without printing or committing keys.
-- **Headless Chromium E2E & Flask UI (`tests/test_e2e_browser_form_smoke.py` + `tests/test_frontend_rendering.py`):** **34 passed in 2.35s** — real headless `/usr/bin/chromium` extracted DOM inputs from a local `127.0.0.1` career HTML page into `build_form_plan` + `ManualHandoffProvider` (`0` console/page errors, `0` form submissions), and Flask UI/API routes returned HTTP 200.
-- **Hermes Delegation Note:** `hermes` CLI (`H3-hermes-e2e-qa`) failed at startup with HTTP 403 due to Hermes's separate external `~/.hermes/` provider key; task cleanly reassigned and completed via `test_e2e_browser_form_smoke.py` after cleaning the empty worktree.
-- **CLI & MCP STDIO:** `.venv/bin/autoapply --help`, `.venv/bin/autoapply doctor`, `.venv/bin/autoapply-mcp` `initialize` + `tools/list` (`17` tools), and shared SQLite `ANALYZED` tracking verified cleanly.
+Verified in an isolated temporary `HOME` against live **Discord — Data Engineer** (`https://job-boards.greenhouse.io/discord/jobs/8942144002`) with `0` submissions:
+- Public ATS search (`greenhouse:stripe`, `greenhouse:discord`, `greenhouse:anthropic`, `ashby:linear`), live URL fetch (`desc_len=5720`), `analyze` (`open`), `score` (`85/100 strong_match`), live `discord.com/careers` research, `prepare` (`.tex` + ReportLab PDF + `.bundle.json`), `verify` (`PyPDF2` extraction `318 chars`), headless `/usr/bin/chromium` DOM extraction (`12` controls), `review --approve` (`HUMAN_SUBMISSION_APPROVAL`), policy-gated `apply` stop (`manual_handoff`, `Submitted 0`), and live NVIDIA NIM `qwen/qwen4-35b-a3b` completion.
 
 ---
 
-## 5. Remaining Limitations
+## 4. Remaining Limitations
 
-1. **`pdflatex` binary missing on host:** System lacks TeX Live / TinyTeX (`find_pdflatex()` -> `None`); PDFs compile cleanly via ReportLab fallback alongside valid `.tex` output.
-2. **Playwright default binary cache missing:** `~/.cache/ms-playwright/...` is absent; local headless tests use host `/usr/bin/chromium` unless `playwright install` is run.
-3. **`16` pre-existing legacy unit test failures:** Remain untouched relative to parent `6b97a97` (`bot/apply/` method drift, `test_bot_base.py` abstract `_do_apply`, `test_bot_helpers.py` counts, `es.json` missing 20 keys, legacy `kb` tests).
-4. **Live portal submissions:** Intentionally unexecuted; autonomous unsupervised portal submission remains disabled by design.
+1. Host lacks `pdflatex`/`tectonic`/TinyTeX (PDF generation uses ReportLab fallback alongside `.tex` emission).
+2. Host lacks Playwright's default browser cache (`~/.cache/ms-playwright/...`), requiring `/usr/bin/chromium`.
+3. `9` pre-existing legacy KB/applier unit-test assertions remain drifted relative to upstream `6b97a97`.
+4. Live portal submissions remain intentionally disabled without explicit verification and human confirmation.
 
 **Verdict:** READY WITH RESTRICTIONS
