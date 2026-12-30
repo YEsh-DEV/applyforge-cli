@@ -28,6 +28,7 @@ from config.settings import (
     UserProfile,
     get_data_dir,
     load_config,
+    load_local_dotenv,
     resolve_env_api_key,
     save_config,
 )
@@ -103,6 +104,7 @@ def cli(ctx: click.Context, verbose: bool) -> None:
     """AutoApply CLI — job search, LaTeX tailoring, and assisted applications."""
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
+    load_local_dotenv()
     _setup_logging(verbose)
 
 
