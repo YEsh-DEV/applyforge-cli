@@ -611,8 +611,6 @@ def apply_cmd(
     page = None
     if mode != "dry-run":
         cfg.bot.apply_mode = "watch" if mode in ("review", "watch") else "full_auto"
-        browser = BrowserManager(cfg)
-        page = browser.get_page()
 
     applied_count = 0
     try:
@@ -717,6 +715,10 @@ def apply_cmd(
                 continue
 
             held_result: list = []
+
+            if page is None:
+                browser = BrowserManager(cfg)
+                page = browser.get_page()
 
             def _do_controlled_submit() -> tuple[bool, str]:
                 res = applier_cls(page).apply(scored, resume_pdf, cl_text, cfg.profile)
