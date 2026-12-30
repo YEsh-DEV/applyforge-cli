@@ -77,5 +77,6 @@ Instructions in `AGENTS.md` guide behavior, but **executable Python** enforces s
 ## 3. MCP Product Boundary & Transport Roadmap
 
 - **Current (Phase 1):** Local `STDIO` transport via `.venv/bin/autoapply-mcp` wrapped by the workspace plugin (`.agents/plugins/autoapply-copilot/`).
+- **Runtime Polish:** CLI startup (`cli.py`) automatically loads local `.env` without overriding shell variables (`config.settings.load_local_dotenv`), initializes `BrowserManager` lazily only after policy and approval checks pass, filters HTML nav boilerplate in `core/researcher.py`, and maps explicit `first_name`/`last_name` form controls in `core/form_schema.py`.
 - **Future:** Optional `Streamable HTTP` transport with explicit bearer auth and scope checks, plus standalone Claude Code / ChatGPT App wrappers consuming the same `ApplyForge Core` package.
 - **Out of scope in Phase 1:** Cloud multi-tenancy, public app directory submission, autonomous portal submission.
