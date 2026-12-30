@@ -1,30 +1,25 @@
-# AutoApply
+# ApplyForge (`applyforge-cli`)
 
-**Automated job application platform that searches, scores, and applies to jobs on your behalf.**
+**CLI-first, human-supervised job application assistant with evidence-backed LaTeX/PDF tailoring, deterministic verification, and MCP tool integration.**
 
-AutoApply searches LinkedIn and Indeed, scores each job against your preferences, generates tailored resumes and cover letters using AI, and submits applications — all running locally on your machine. Your data never leaves your computer.
+ApplyForge separates AI reasoning (via your CLI coding agent or optional NVIDIA NIM / Gemini API fallback) from deterministic Python safety controls, SQLite state tracking, and SHA-256 approval gates. Everything runs locally on your machine.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://img.shields.io/badge/tests-1385%20passing-brightgreen.svg)](#testing)
+[![MCP Tools](https://img.shields.io/badge/MCP-17%20tools-0ea5e9.svg)](#mcp-server-integration)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
-## Features
+## Key Capabilities
 
-- **Multi-platform search** — LinkedIn and Indeed, with configurable job titles, locations, and keywords
-- **Smart scoring** — Each job scored 0–100 based on title match, salary, location, experience level, and keyword relevance
-- **AI-powered documents** — Generates tailored resumes (PDF) and cover letters per job using your choice of AI provider (Anthropic, OpenAI, Google, or DeepSeek)
-- **Knowledge Base** — Upload career documents (PDF, DOCX, TXT, MD) once, reuse categorized entries across applications. TF-IDF scoring ranks entries by job relevance
-- **Automated applications** — Fills forms, uploads documents, and submits on LinkedIn Easy Apply, Indeed Quick Apply, Greenhouse, Lever, Workday, and Ashby
-- **Review mode** — Optionally review each application before it's submitted
-- **Dashboard** — Real-time live feed, application history, analytics, resume library, CSV export
-- **Desktop app** — Electron shell with system tray support (minimize to tray, runs in background)
-- **Login session persistence** — Log in once, sessions are saved across restarts
-- **Scheduling** — Set days and hours for the bot to run automatically
-- **Accessible** — WCAG 2.1 AA compliant: keyboard navigation, screen reader support, focus management, reduced motion
-- **Internationalization** — Full i18n with JSON locale files, `data-i18n` HTML attributes, and backend `t()` function. Add new languages by copying `static/locales/en.json`
-- **Fully local** — No cloud, no accounts, no telemetry. Everything at `~/.autoapply/`
+- **CLI & MCP Brain-First Workflow** — Use `autoapply` CLI commands or `autoapply-mcp` (17 STDIO tools) directly from your coding agent (`analyze -> score -> research -> prepare -> verify -> form -> review -> apply`).
+- **Evidence-Backed Fact Bank (`PROVENANCE`)** — Resumes bind bullets to verified `FACT_ID` / `CLAIM_ID` entries (`profile/facts/*.yaml`), preventing fabricated metrics, skills, or experience.
+- **Two-Stage Fit Gate & Dedup** — Evaluates mandatory requirements (distinguishing unknown from confirmed failures), scores weighted fit (`0.30K + 0.25P + 0.20E + 0.15R + 0.10L`), detects duplicate requisitions, and surfaces non-fatal scam/ghost-job warnings.
+- **Source-Tiered Company Research** — Separates `official`, `independent`, `employee_opinion`, and `unverified` sources while filtering navigation chrome and isolating untrusted page content.
+- **Deterministic Offline Verifier & ATS PDF Check** — Validates claims, technologies, graduation dates, and extracted PDF readability (`PyPDF2`) offline without requiring external LLM calls.
+- **Canonical Form Schema & Manual Handoff** — Extracts form fields, auto-fills only safe verified profile/memory values (`first_name`, `last_name`, `email`, etc.), flags sensitive/unknown fields for confirmation, and quarantines prompt injections or forbidden ID/secret requests.
+- **LaTeX & ReportLab PDF Pipeline** — Renders tailored `.tex` sources via Jinja2 templates and compiles via `pdflatex` when installed, falling back cleanly to ReportLab PDFs.
+- **Multi-Provider LLM Fallback** — Supports NVIDIA NIM (with `NVIDIA_MODEL` env override and active model fallback), Google Gemini, Anthropic, OpenAI, and DeepSeek with secret redaction across logs and errors.
 
 ## Quick Start
 
