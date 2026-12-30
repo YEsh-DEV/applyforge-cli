@@ -122,79 +122,68 @@ All settings are stored locally (`~/.autoapply/config.json`) alongside gitignore
 
 ## Project Structure
 
-```
-AutoApply/
-├── app.py                  # Flask + SocketIO backend (API, WebSocket events)
-├── run.py                  # Entry point (port detection, server launch)
-├── config/settings.py      # Pydantic config models
-├── db/database.py          # SQLite database layer
+```text
+applyforge-cli/
+├── AGENTS.md                 # CLI-first AI agent workspace runbook
+├── DATA_CONTRACT.md          # System-layer vs gitignored user-layer contract
+├── cli.py                    # Thin CLI adapter (autoapply)
+├── mcp_server.py             # Thin STDIO MCP server (autoapply-mcp, 17 tools)
+├── config/settings.py        # Pydantic v2 config & local .env loader
 ├── core/
-│   ├── ai_engine.py        # Multi-provider LLM API for document generation
-│   ├── filter.py           # Job scoring and ATS detection
-│   ├── resume_renderer.py  # PDF resume generation (ReportLab)
-│   ├── scheduler.py        # Time-based bot scheduling
-│   ├── knowledge_base.py   # KB CRUD, LLM extraction, resume ingestion
-│   ├── document_parser.py  # PDF/DOCX/TXT/MD text extraction
-│   ├── resume_parser.py    # Markdown resume → KB entries
-│   ├── resume_scorer.py    # TF-IDF cosine similarity scoring
-│   ├── jd_analyzer.py      # JD keyword extraction, section detection
-│   ├── experience_calculator.py  # Domain-specific years from roles
-│   ├── resume_assembler.py # Score, select, render, compile resumes from KB
-│   ├── latex_compiler.py   # LaTeX → PDF compilation (TinyTeX/pdflatex)
-│   ├── ats_scorer.py       # ATS compatibility scoring (6 platforms)
-│   ├── ats_profiles.py     # ATS platform-specific scoring profiles
-│   └── kb_migrator.py      # Auto-migrate legacy .txt/.md files to KB
-├── bot/
-│   ├── bot.py              # Main bot loop (search → filter → generate → apply)
-│   ├── browser.py          # Playwright browser manager
-│   ├── search/             # LinkedIn and Indeed scrapers
-│   └── apply/              # Platform-specific appliers (LinkedIn, Indeed, Greenhouse, Lever, Workday, Ashby)
-├── templates/index.html    # Single-page dashboard (HTML shell)
-├── static/
-│   ├── css/main.css        # Extracted stylesheet
-│   ├── js/                 # 17 ES modules (app.js entry point)
-│   └── locales/en.json     # i18n string catalog (430+ keys, 25 sections)
-├── routes/                 # 8 Flask Blueprints (bot, applications, config, profile, login, analytics, lifecycle, knowledge_base)
-├── electron/               # Electron desktop shell
-│   ├── main.js             # App window, tray, lifecycle
-│   ├── python-backend.js   # Python process management
-│   ├── icons/              # Generated app icons (PNG, ICO, ICNS)
-│   └── scripts/            # Build scripts (version sync, icon gen, Python bundling)
-├── tests/                  # 1385 tests (pytest)
-└── docs/                   # User and developer documentation
+│   ├── workflow.py           # Unified orchestrator shared by CLI & MCP
+│   ├── policy.py             # Portal policy engine (PREPARE_ONLY / MANUAL_HANDOFF / STOP)
+│   ├── approval.py           # Immutable SHA-256 ApprovalSnapshot creation & validation
+│   ├── state_machine.py      # Strict lifecycle state machine + application_events audit
+│   ├── submission_controller.py # Fail-closed verification & ContextVar capability boundary
+│   ├── security_guard.py     # Secret blocklist, PII/key log redaction, untrusted isolation
+│   ├── fit_gate.py           # Two-stage eligibility & weighted fit scoring
+│   ├── dedup.py              # Exact requisition/ATS ID & fuzzy JD deduplication
+│   ├── scam_detector.py      # Non-fatal fraud & ghost-job signal classification
+│   ├── fact_bank.py          # Evidence-backed FACT_ID retrieval & provenance
+│   ├── claim_provenance.py   # Bullet-to-FACT_ID mapping & reproducible metadata
+│   ├── verifier.py           # Offline deterministic package & consistency verifier
+│   ├── ats_validation.py     # PDF readability & text-extraction ATS checks
+│   ├── researcher.py         # Source-tiered company research + draft-only referrals
+│   ├── form_schema.py        # Canonical form classifier & prompt-injection quarantine
+│   ├── answer_memory.py      # Previously approved answer retrieval
+│   ├── ai_engine.py          # Optional multi-provider LLM fallback (NVIDIA NIM + Gemini)
+│   └── latex_compiler.py     # Jinja2 LaTeX rendering + ReportLab PDF fallback
+├── providers/
+│   └── manual_handoff.py     # First-class manual-handoff provider
+├── db/
+│   ├── database.py           # Transactional SQLite WAL store & migrations
+│   └── models.py             # Typed persistence models
+├── profile/                  # Example templates committed; real profile YAML gitignored
+├── bot/                      # Playwright drivers (apply gated by capability context)
+├── docs/                     # Architecture, integration & readiness reports
+└── tests/                    # Comprehensive unit, security, E2E & integration suites
 ```
 
 ## Documentation
 
 | Guide | Description |
-|-------|-------------|
-| [Setup & Installation](docs/guides/setup.md) | Install, first launch, platform login |
-| [How the Bot Works](docs/guides/how-the-bot-works.md) | Full pipeline — searching, scoring, applying |
-| [Writing Experience Files](docs/guides/experience-files.md) | Describe your background for better AI-generated resumes |
-| [How AI Generation Works](docs/guides/ai-generation.md) | What happens when AutoApply creates your documents |
-| [Application Flow](docs/architecture/application-flow.md) | Flowcharts for the full bot pipeline |
-| [Configuration](docs/guides/configuration.md) | All settings explained |
-| [Knowledge Base](docs/guides/knowledge-base.md) | Upload documents, build KB, assemble resumes with zero API calls |
-| [Troubleshooting](docs/guides/troubleshooting.md) | Common problems and fixes |
-| [API Reference](docs/api/endpoints.md) | REST API for developers |
-| [Changelog](CHANGELOG.md) | Version history |
+|---|---|
+| [Architecture](docs/ARCHITECTURE.md) | 4-layer separation, deterministic gates & MCP transport boundary |
+| [Data Contract](DATA_CONTRACT.md) | System-layer vs gitignored user-layer privacy rules |
+| [Integration Report](docs/ACCELERATED_INTEGRATION_REPORT.md) | Phases 1–5 sprint integration details |
+| [Readiness Audit Report](docs/READINESS_AUDIT_REPORT.md) | Security hardening, live NVIDIA/Chromium checks & verified limitations |
+| [Agent Runbook](AGENTS.md) | CLI-first workflow rules for Antigravity / coding agents |
+| [Changelog](CHANGELOG.md) | Release history |
 
-## Your Data
+## Your Data (Local-Only)
 
-Everything stays on your machine at `~/.autoapply/`:
+Personal profiles, fact banks, answer memory, `.env` keys, SQLite tracking DBs, and generated PDFs stay local and gitignored (`.gitignore`):
 
-```
-~/.autoapply/
-├── config.json              # Your settings
-├── autoapply.db             # Application history + Knowledge Base (SQLite)
+```text
+~/.autoapply/ (or local profile/)
+├── autoapply.db              # Applications, events, SHA-256 snapshots, verification, research
 ├── profile/
-│   ├── experiences/         # Your background (.txt files fed to AI)
-│   ├── uploads/             # Uploaded career documents (PDF, DOCX, TXT, MD)
-│   ├── resumes/             # Generated resumes (PDF)
-│   ├── cover_letters/       # Generated cover letters
-│   └── job_descriptions/    # Saved job postings (HTML)
-├── browser_profile/         # Chrome login sessions (persisted)
-└── backend.log              # Server logs
+│   ├── profile.yaml          # Candidate identity & target preferences (no passwords/gov IDs)
+│   ├── answer-memory.yaml    # Approved reusable form answers
+│   ├── facts/*.yaml          # Evidence-backed education, experience, projects, skills, achievements
+│   ├── resumes/              # Generated .md, .tex, .pdf, and .bundle.json sidecars
+│   └── cover_letters/        # Tailored cover letters
+└── browser_profile/          # Dedicated local Playwright browser session
 ```
 
 ## Testing
