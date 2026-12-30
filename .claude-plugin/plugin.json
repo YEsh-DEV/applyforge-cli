@@ -1,0 +1,7 @@
+{
+  "name": "applyforge",
+  "version": "2.4.1",
+  "description": "Evidence-grounded ApplyForge job application copilot skill and STDIO MCP integration (applyforge-mcp) with strict FactBank provenance and human-in-the-loop approval.",
+  "skills": "./skills/applyforge",
+  "mcpServers": "./.claude-plugin/.mcp.json"
+}
