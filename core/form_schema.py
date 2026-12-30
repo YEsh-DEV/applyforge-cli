@@ -26,6 +26,8 @@ SENSITIVE_SEMANTIC_TYPES: frozenset[str] = frozenset({
 
 SEMANTIC_TYPES: tuple[str, ...] = (
     "full_name",
+    "first_name",
+    "last_name",
     "email",
     "phone",
     "linkedin_url",
@@ -147,7 +149,9 @@ _SEMANTIC_RULES: tuple[tuple[str, float, tuple[re.Pattern[str], ...]], ...] = (
     ),
 )
 
-_PARTIAL_NAME_RE = re.compile(r"\b(?:first|last|middle|given|family|sur)\s*name\b", re.I)
+_PARTIAL_NAME_RE = re.compile(r"\b(?:middle|given|family|sur)\s*name\b", re.I)
+_FIRST_NAME_RE = re.compile(r"\b(?:first[\s_-]*name|given[\s_-]*name)\b", re.I)
+_LAST_NAME_RE = re.compile(r"\b(?:last[\s_-]*name|surname|family[\s_-]*name)\b", re.I)
 
 
 def sanitize_form_label(raw_text: str, max_len: int = 300) -> str:
@@ -223,6 +227,11 @@ def _classify_semantic_type(
         return "unknown", 0.4, False
 
     matches: list[tuple[str, float]] = []
+    if _FIRST_NAME_RE.search(combined) and not _LAST_NAME_RE.search(combined):
+        return "first_name", 0.92, False
+    if _LAST_NAME_RE.search(combined) and not _FIRST_NAME_RE.search(combined):
+        return "last_name", 0.92, False
+
     for sem_type, conf, patterns in _SEMANTIC_RULES:
         if any(pat.search(combined) for pat in patterns):
             matches.append((sem_type, conf))
@@ -311,8 +320,13 @@ def _profile_value(
     if profile is None:
         return ""
     if isinstance(profile, ProfileDocument):
+        name_parts = (profile.personal.full_name or "").split()
+        first_part = name_parts[0] if len(name_parts) >= 2 else ""
+        last_part = " ".join(name_parts[1:]) if len(name_parts) >= 2 else ""
         mapping = {
             "full_name": profile.personal.full_name,
+            "first_name": first_part,
+            "last_name": last_part,
             "email": profile.personal.email,
             "phone": profile.personal.phone,
             "linkedin_url": profile.personal.linkedin_url,
@@ -322,6 +336,14 @@ def _profile_value(
 
     personal = profile.get("personal") if isinstance(profile.get("personal"), Mapping) else profile
     education = profile.get("education") if isinstance(profile.get("education"), Mapping) else profile
+    if semantic_type in ("first_name", "last_name") and isinstance(personal, Mapping):
+        direct = str(personal.get(semantic_type, "") or "").strip()
+        if direct:
+            return direct
+        parts = str(personal.get("full_name", "") or "").split()
+        if len(parts) >= 2:
+            return parts[0] if semantic_type == "first_name" else " ".join(parts[1:])
+        return ""
     if semantic_type in ("full_name", "email", "phone", "linkedin_url") and isinstance(personal, Mapping):
         return str(personal.get(semantic_type, "") or "").strip()
     if semantic_type == "graduation_year" and isinstance(education, Mapping):

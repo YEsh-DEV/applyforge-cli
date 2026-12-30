@@ -1286,3 +1286,30 @@ class TestSecurityBoundaryHardening:
             as_cols = {r[1] for r in check_conn.execute("PRAGMA table_info(approval_snapshots)").fetchall()}
         assert "resume_sha256" in vr_cols
         assert "proposed_answers_json" in as_cols
+
+    def test_cli_apply_does_not_launch_browser_when_blocked_by_policy(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr("config.settings.get_data_dir", lambda: tmp_path)
+        monkeypatch.setattr("cli.get_data_dir", lambda: tmp_path)
+        monkeypatch.setattr("config.settings._check_keyring", lambda: False)
+        runner = CliRunner()
+        assert (
+            runner.invoke(
+                cli.cli,
+                ["init", "--first-name", "Ex", "--last-name", "User", "--email", "ex@example.com", "--phone", "5550100"],
+            ).exit_code
+            == 0
+        )
+        db = Database(tmp_path / "autoapply.db")
+        app_id = _seed_ready_app(
+            db, external_id="li-lazy", url="https://www.linkedin.com/jobs/view/555", platform="linkedin"
+        )
+        with patch("bot.browser.BrowserManager") as mock_bm, patch(
+            "core.liveness.check_job_liveness",
+            return_value=LivenessResult(status=OPEN, vendor="linkedin", reason="ok"),
+        ):
+            res = runner.invoke(cli.cli, ["apply", "--job-id", str(app_id), "--mode", "full_auto"])
+        assert res.exit_code == 0
+        assert "prepare_only" in res.output
+        mock_bm.assert_not_called()
