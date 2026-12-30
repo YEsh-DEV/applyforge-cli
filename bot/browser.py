@@ -70,8 +70,8 @@ def _find_playwright_chromium(playwright: Any = None) -> str | None:
             exe = getattr(getattr(playwright, "chromium", None), "executable_path", None)
             if isinstance(exe, str) and os.path.isfile(exe):
                 return exe
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Playwright executable_path probe failed: %s", exc)
 
     cache_root = Path.home() / ".cache" / "ms-playwright"
     if platform.system() == "Darwin":
