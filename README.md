@@ -86,20 +86,39 @@ NEW ─▶ ANALYZED ─▶ FIT_APPROVED ─▶ DOCUMENTS_GENERATED ─▶ DOCUME
 
 `ApplyForge Core` (`core/`, `db/`, `providers/`) contains all policy, verification, provenance, and persistence logic independently of any LLM vendor or UI. `cli.py` and `mcp_server.py` act strictly as thin adapters calling the shared `core/workflow.py` orchestrator.
 
-## Configuration
+## MCP Server Integration (`autoapply-mcp`)
 
-All settings are managed through the dashboard UI. Key options:
+Run `.venv/bin/autoapply-mcp` over STDIO to expose 17 scoped, typed tools directly to Claude Code / Antigravity:
+
+| Category | MCP Tools |
+|---|---|
+| **Discovery & Research** | `job_get_context`, `job_check_policy`, `job_search_public_ats`, `job_fetch_url`, `job_check_liveness`, `job_research` |
+| **Workflow Lifecycle** | `job_analyze`, `job_score`, `job_prepare`, `job_verify`, `job_form`, `job_review` |
+| **Documents & Tracking** | `job_render_latex_package`, `job_tailor_with_api`, `job_answer_question`, `job_track_application`, `job_list_applications` |
+
+---
+
+## Security & Portal Policy Guarantees
+
+- **LinkedIn & Naukri (`PREPARE_ONLY`):** Never auto-submitted; documents and answers are prepared for manual user submission.
+- **Indeed (`NO_AUTOMATED_APPLY`):** Third-party automated Apply rejected.
+- **Company Career Pages (`Greenhouse`, `Lever`, `Ashby`, `Workday`, etc.):** Default to `MANUAL_HANDOFF` until `site_terms_verified=True` and explicit approval are provided.
+- **Security Challenges (`HUMAN_HANDOFF` / `STOP`):** CAPTCHA, MFA, Google OAuth, and WAF/HTTP 403 immediately hand off or stop—no CAPTCHA solving, stealth plugins, fingerprint spoofing, or proxy evasion.
+- **Fail-Closed Verification & Single-Use Approvals:** `core/submission_controller.py` verifies persisted `verification_reports` (with `resume_sha256` & freshness), binds PDF/cover letter/`--answers-json` digests into `snapshot_sha256`, consumes snapshots single-use, records uncertain submit crashes as `UNKNOWN`, and restricts `BaseApplier.apply()` via `ContextVar` capability (`authorized_submission_context`).
+- **Prompt Injection & Secret Guards:** External job descriptions, web pages, and form labels are wrapped in `<untrusted_data executable="false">`, forbidden credentials/IDs are blocked from YAML/JSON/DB, and secrets/PII are masked by `RedactingFilter`.
+
+---
+
+## Configuration & LLM Providers
+
+All settings are stored locally (`~/.autoapply/config.json`) alongside gitignored `.env` / OS Keyring secrets:
 
 | Setting | Description |
 |---------|-------------|
-| **Job Titles** | Roles to search for (e.g., "Software Engineer", "Program Manager") |
-| **Locations** | Where to search (e.g., "Remote", "New York, NY") |
-| **Min Match Score** | Only apply to jobs scoring above this threshold (default: 75) |
-| **Apply Mode** | `full_auto` (hands-free), `review` (approve each), or `watch` (observe only) |
-| **Max Applications/Day** | Daily cap to avoid rate limiting (default: 50) |
-| **Application Answers** | Pre-fill screening questions (work auth, visa, experience, salary, EEO) |
-| **Schedule** | Days and hours for automatic operation |
-| **Company Blacklist** | Companies to always skip |
+| **Primary / Fallback LLMs** | Supports `nvidia` (default `qwen/qwen4-35b-a3b` + fallback chain), `google` (Gemini), `anthropic`, `openai`, `deepseek` |
+| **Environment Overrides** | `NVIDIA_API_KEY`, `NVIDIA_MODEL`, `GEMINI_API_KEY` (CLI auto-loads local `.env` without overriding shell vars) |
+| **Fit Gate Minimum** | Configurable `minimum_fit_score` (`strong_match >= 85`, `worth_considering >= 70`, `weak_match >= 50`, `skip < 50`) |
+| **Profile & Fact Bank** | Candidate identity (`profile/profile.yaml`), verified claims (`profile/facts/*.yaml`), approved answers (`profile/answer-memory.yaml`) |
 
 ## Project Structure
 
