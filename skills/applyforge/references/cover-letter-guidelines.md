@@ -6,13 +6,18 @@
 - **Source-tiered employer context:** Reference company products, mission, or engineering practices only from `SourceTier.OFFICIAL` or `SourceTier.INDEPENDENT` claims in `CompanyResearchReport` (`core/researcher.py`). Never cite `employee_opinion` or `unverified` claims as settled company facts.
 - **No gap masking:** Do not claim required years or skills absent from the candidate FactBank.
 
-## 2. Structure & Generation Paths
+## 2. Formal Business Structure & Generation Paths
 
-Keep the cover letter body concise (3 focused paragraphs):
+Keep every formal cover letter **<= 1 page** (~250–350 words across 3–4 tight paragraphs):
 
-1. **Opening:** Target role, company, and verified core domain alignment.
-2. **Evidence:** 1–2 concrete verified accomplishments (`CLAIM_*`) tailored to the JD's top requirements.
-3. **Closing:** Specific employer-aligned contribution and polite call to action.
+1. **Formal Letterhead & Header Block** (handled cleanly by `templates/latex/cover_letter_*.tex.j2`): Candidate full name, verified email, phone, location, and public profile/GitHub links.
+2. **Date & Recipient Block:** Submission date, recipient name/title (when verified — otherwise `"Hiring Team"` / `"Hiring Manager"`), exact company name, and clear `Re: Application for <Role Title>` subject line.
+3. **Formal Salutation:** `"Dear Hiring Manager,"` (or `"Dear <Verified Name>,"` — avoid casual greetings or `"To Whom It May Concern"` when a role/team is known).
+4. **Body Paragraphs:**
+   - **Opening:** Target role, company, verified academic/career standing, and core alignment.
+   - **Evidence (1–2 paragraphs):** 2–3 concrete verified accomplishments (`CLAIM_*`) connecting measurable outcomes (`[X]` via `[Y]` using `[Z]`) directly to the JD's top requirements.
+   - **Closing:** Specific employer-aligned contribution grounded in official research, availability/readiness, and a polite call to action.
+5. **Formal Sign-Off:** `"Sincerely,"` followed by the candidate's full legal name matching the resume and form.
 
 Generation paths:
 

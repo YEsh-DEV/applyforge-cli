@@ -8,13 +8,15 @@
 
 Supported templates (`core/latex_compiler.py:AVAILABLE_TEMPLATES`): `classic`, `modern`, `academic`, `minimal`.
 
-## 2. Tailoring Rules
+## 2. Tailoring & Formatting Standards
 
 1. **Authorized FactBank only:** Every bullet, technology, date, role title, employer, and metric must trace to verified `profile/facts/*.yaml` entries and `profile/profile.yaml`. See [fact-provenance.md](fact-provenance.md).
-2. **Preserve honest gaps:** Do not add unverified JD keywords into Skills or Experience bullets to game keyword matching.
-3. **ATS-clean Markdown structure:** Use clean top-level headings:
-   `# Full Name`, `## Summary`, `## Experience`, `## Skills`, `## Education`, `## Projects`, `## Certifications`.
-4. **Concise 1–2 page target:** Keep bullets impact-focused and crisp; `core/ats_validation.py` warns if the compiled PDF exceeds 2 pages.
+2. **XYZ bullet discipline:** Write bullets in concrete `"Accomplished [X] as measured by [Y], by doing [Z]"` form (lead with verified impact or concrete scope, keep each bullet to **<= 2 lines**, bold key metrics sparingly, never invent numbers for unmeasured work).
+3. **Preserve honest gaps:** Do not add unverified JD keywords or uncalibrated claims into Skills or Experience bullets to game keyword matching.
+4. **Section order & ATS-clean LaTeX layout:**
+   - Single-column layout, **1 page target** for students/early-career candidates (hard warning above 2 pages in `core/ats_validation.py`).
+   - Standard headings: `# Full Name`, `## Summary`, `## Education`, `## Technical Skills`, `## Projects`, `## Experience`, `## Achievements` / `## Certifications`. (For early-career / university SWE roles, place **Education** and strongest matching **Projects** near the top.)
+   - Include only verified CS coursework and skills the candidate can defend technically; verify rendered links and spacing (e.g., avoid run-together badge/link text like `DockerGitHub`) before export.
 
 ## 3. Provenance Bundle & Hashing
 
