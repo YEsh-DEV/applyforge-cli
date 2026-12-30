@@ -179,6 +179,7 @@ class TestSaveJobDescription:
             company='Evil<Corp>',
         ))
         result = _save_job_description(scored, tmp_path)
+        assert result is not None
 
         content = result.read_text(encoding="utf-8")
         assert "<script>" not in content
@@ -205,6 +206,7 @@ class TestSaveJobDescription:
             description="Requirements:\n\n- Python\n- JavaScript\n\nBenefits:\n\n- Health"
         ))
         result = _save_job_description(scored, tmp_path)
+        assert result is not None
         content = result.read_text(encoding="utf-8")
         assert "<p>" in content
 
@@ -259,10 +261,29 @@ class TestAppState:
         assert hasattr(app_state, "api_token")
 
     def test_default_values(self):
+        import importlib
+
         import app_state
-        assert app_state.api_token == ""
-        assert app_state.bot_thread is None
-        assert app_state.login_proc is None
+
+        prior_state = {
+            "api_token": app_state.api_token,
+            "bot_thread": app_state.bot_thread,
+            "login_proc": app_state.login_proc,
+            "socketio": app_state.socketio,
+            "db": app_state.db,
+            "bot_state": app_state.bot_state,
+            "bot_scheduler": app_state.bot_scheduler,
+            "bot_lock": app_state.bot_lock,
+            "login_lock": app_state.login_lock,
+        }
+        try:
+            importlib.reload(app_state)
+            assert app_state.api_token == ""
+            assert app_state.bot_thread is None
+            assert app_state.login_proc is None
+        finally:
+            for attr, value in prior_state.items():
+                setattr(app_state, attr, value)
 
     def test_locks_are_threading_locks(self):
         import threading

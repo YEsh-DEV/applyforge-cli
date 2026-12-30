@@ -11,7 +11,7 @@ Supported templates (`core/latex_compiler.py:AVAILABLE_TEMPLATES`): `classic`, `
 ## 2. Tailoring & Formatting Standards
 
 1. **Authorized FactBank only:** Every bullet, technology, date, role title, employer, and metric must trace to verified `profile/facts/*.yaml` entries and `profile/profile.yaml`. See [fact-provenance.md](fact-provenance.md).
-2. **XYZ bullet discipline:** Write bullets in concrete `"Accomplished [X] as measured by [Y], by doing [Z]"` form (lead with verified impact or concrete scope, keep each bullet to **<= 2 lines**, bold key metrics sparingly, never invent numbers for unmeasured work).
+2. **XYZ bullet discipline (non-fabricating):** Use `"Accomplished [X] as measured by [Y], by doing [Z]"` when verified metrics exist in `profile/facts/*.yaml`. The XYZ formula must **NEVER** force an agent to invent, extrapolate, or guess numeric results: when no verified metric exists in `profile/facts/*.yaml`, write a truthful qualitative accomplishment or scope statement without synthetic percentages or numbers. Keep each bullet concise (`<= 2` lines / `<= 280` chars), bold verified key metrics sparingly, and leave zero unresolved placeholder tokens (`[Company]`, `[Role]`, `[X]`, `[Y]`, `[Z]`, `[N]`, `TBD`, `TODO`, `PLACEHOLDER`).
 3. **Preserve honest gaps:** Do not add unverified JD keywords or uncalibrated claims into Skills or Experience bullets to game keyword matching.
 4. **Section order & ATS-clean LaTeX layout:**
    - Single-column layout, **1 page target** for students/early-career candidates (hard warning above 2 pages in `core/ats_validation.py`).

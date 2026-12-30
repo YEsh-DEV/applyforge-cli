@@ -6,7 +6,12 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any, Protocol, runtime_checkable
 
-from core.ats_validation import PDFInput, validate_pdf_ats_readability
+from core.ats_validation import (
+    PDFInput,
+    validate_cover_letter_format,
+    validate_pdf_ats_readability,
+    validate_resume_format,
+)
 from core.contracts import (
     ATSExtractionReport,
     FormAnswerDraft,
@@ -1438,6 +1443,11 @@ def verify_application_package(
                     detail="; ".join(cl_ats.warnings),
                 )
             )
+
+    issues.extend(
+        validate_resume_format(coerced_bundle.resume_markdown, ats_report=ats_report)
+    )
+    issues.extend(validate_cover_letter_format(coerced_bundle.cover_letter_text))
 
     deterministic_passed = not any(issue.severity == "error" for issue in issues)
 
