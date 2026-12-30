@@ -21,68 +21,70 @@ ApplyForge separates AI reasoning (via your CLI coding agent or optional NVIDIA 
 - **LaTeX & ReportLab PDF Pipeline** — Renders tailored `.tex` sources via Jinja2 templates and compiles via `pdflatex` when installed, falling back cleanly to ReportLab PDFs.
 - **Multi-Provider LLM Fallback** — Supports NVIDIA NIM (with `NVIDIA_MODEL` env override and active model fallback), Google Gemini, Anthropic, OpenAI, and DeepSeek with secret redaction across logs and errors.
 
-## Quick Start
+## Quick Start (CLI & `uv`)
 
-**Prerequisites**: Python 3.11+, Node.js 18+, and Google Chrome installed.
-
-```bash
-# 1. Clone and set up
-git clone https://github.com/AbhishekMandapmalvi/AutoApply.git
-cd AutoApply
-python -m venv venv
-venv\Scripts\activate        # Windows
-source venv/bin/activate     # macOS/Linux
-python setup_env.py
-
-# 2. Install Playwright browser (for job searching/applying)
-playwright install chromium
-
-# 3. Launch the desktop app
-cd electron
-npm install
-npm start
-```
-
-A native app window opens with the dashboard. A setup wizard walks you through configuration on first launch.
-
-## Building Installers
-
-To create standalone installers (no Python/Node.js required on the target machine):
+**Prerequisites:** Python 3.11+, [`uv`](https://docs.astral.sh/uv/), and Chromium (optional `pdflatex` or TinyTeX for native LaTeX compilation; ReportLab fallback works out of the box).
 
 ```bash
-cd electron
-npm install
-npm run dist:win          # Windows NSIS installer (.exe)
-npm run dist:mac          # macOS disk image (.dmg)
-npm run dist:linux        # Linux portable (.AppImage)
+# 1. Clone and install into .venv
+git clone https://github.com/YEsh-DEV/applyforge-cli.git
+cd applyforge-cli
+uv venv .venv && source .venv/bin/activate
+uv pip install -e ".[dev]"
+
+# 2. Configure optional local environment secrets (.env is auto-loaded by CLI)
+cp .env.example .env
+# Edit .env locally to add NVIDIA_API_KEY, optional NVIDIA_MODEL, or GEMINI_API_KEY
+
+# 3. Copy candidate profile & fact-bank templates (never committed to Git)
+cp profile/profile.example.yaml profile/profile.yaml
+cp profile/answer-memory.example.yaml profile/answer-memory.yaml
+cp profile/facts/projects.example.yaml profile/facts/projects.yaml
+
+# 4. Initialize runtime config and verify environment health
+.venv/bin/autoapply init
+.venv/bin/autoapply doctor
 ```
 
-The build process automatically syncs the version from `pyproject.toml`, generates app icons, downloads an embedded Python runtime, and bundles all dependencies. Output goes to `electron/build/`.
+### End-to-End CLI Pipeline
 
-For CI-based releases, push a `v*` tag (e.g., `v1.9.0`) to trigger the GitHub Actions workflow that builds all three platforms and creates a GitHub Release.
+```bash
+# 1. Analyze URL (liveness, portal policy, dedup, scam signals) -> ANALYZED
+.venv/bin/autoapply analyze --url "https://boards.greenhouse.io/company/jobs/123" --title "Backend Intern" --company "Company"
 
-## How It Works
+# 2. Score eligibility & weighted fit -> FIT_APPROVED
+.venv/bin/autoapply score --job-id 1
 
+# 3. Run source-tiered company research
+.venv/bin/autoapply research --company "Company" --domain "company.com" --fetch-live
+
+# 4. Render LaTeX/PDF resume & cover letter with Claim-ID provenance -> DOCUMENTS_GENERATED
+.venv/bin/autoapply prepare --job-id 1 --resume-md tailored.md --cover-letter-file cover.txt
+
+# 5. Run deterministic verifier + PDF ATS extraction check -> DOCUMENTS_VERIFIED
+.venv/bin/autoapply verify --job-id 1 --resume-md tailored.md
+
+# 6. Inspect extracted form controls & classify sensitive/unknown answers
+.venv/bin/autoapply form --job-id 1 --fields-json fields.json
+
+# 7. Record explicit SHA-256 human approval -> HUMAN_SUBMISSION_APPROVAL
+.venv/bin/autoapply review --job-id 1 --answers-json approved_answers.json --approve
+
+# 8. Inspect tracked statuses and workflow states
+.venv/bin/autoapply history
 ```
-┌──────────────┐     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│   Search     │────▶│   Score &    │────▶│  Generate    │────▶│   Apply      │
-│  LinkedIn    │     │   Filter     │     │  Resume + CL │     │  Auto-fill   │
-│  Indeed      │     │  (0-100)     │     │  (Claude AI) │     │  & Submit    │
-└──────────────┘     └──────────────┘     └──────────────┘     └──────────────┘
-       │                    │                    │                     │
-       ▼                    ▼                    ▼                     ▼
-  Configurable        Min score gate       Tailored per job     LinkedIn Easy Apply
-  titles, locations,  + keyword filters    with your experience Indeed Quick Apply
-  salary, keywords                         files as context     Greenhouse, Lever
-                                                                Workday, Ashby
+
+---
+
+## Architecture & Workflow State Machine
+
+```text
+NEW ─▶ ANALYZED ─▶ FIT_APPROVED ─▶ DOCUMENTS_GENERATED ─▶ DOCUMENTS_VERIFIED
+                                                                  │
+ CONFIRMED / UNKNOWN / FAILED ◀─ SUBMISSION_ATTEMPTED ◀─ HUMAN_SUBMISSION_APPROVAL ◀─ APPLICATION_READY ◀─ HUMAN_REVIEW
 ```
 
-1. **Search** — Playwright-based scrapers find jobs on enabled platforms
-2. **Score** — Each job rated against your preferences (title, location, salary, keywords)
-3. **Filter** — Jobs below your minimum score or on the blacklist are skipped
-4. **Generate** — AI creates a tailored resume and cover letter using your experience files
-5. **Apply** — Bot fills out application forms, uploads documents, and submits
-6. **Track** — Every application saved to SQLite with status, score, and generated documents
+`ApplyForge Core` (`core/`, `db/`, `providers/`) contains all policy, verification, provenance, and persistence logic independently of any LLM vendor or UI. `cli.py` and `mcp_server.py` act strictly as thin adapters calling the shared `core/workflow.py` orchestrator.
 
 ## Configuration
 
