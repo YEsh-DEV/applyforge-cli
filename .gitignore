@@ -31,6 +31,7 @@ profile/resumes/
 profile/cover_letters/
 profile/*.yaml
 !profile/*.example.yaml
+profile/*.md
 profile/facts/*.yaml
 !profile/facts/*.example.yaml
 applications/
