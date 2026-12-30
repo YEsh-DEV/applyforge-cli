@@ -149,12 +149,108 @@ def test_installer_all_replaces_stale_files_cleanly(tmp_path: Path) -> None:
         stale_file.parent.mkdir(parents=True, exist_ok=True)
         stale_file.write_text("stale", encoding="utf-8")
 
-    summary = install_skill("all", scope="project", project_dir=tmp_path)
+    # Safe default (force=False) refuses to overwrite extra/stale files
+    conflict_summary = install_skill("all", scope="project", project_dir=tmp_path)
+    assert conflict_summary.total_files_synced == 0
+    for item in conflict_summary.targets:
+        assert item.status == "conflict"
+        assert "references/stale-obsolete.md" in item.conflicting_files
+    for rel in TARGET_RELATIVE_DIRS.values():
+        assert (tmp_path / rel / "references" / "stale-obsolete.md").read_text(encoding="utf-8") == "stale"
+
+    # Explicit force=True replaces stale files cleanly
+    summary = install_skill("all", scope="project", project_dir=tmp_path, force=True)
     assert summary.total_files_synced == 3 * (1 + len(EXPECTED_REFERENCES))
+    for item in summary.targets:
+        assert item.status == "installed"
+        assert item.conflicting_files == ()
     for rel in TARGET_RELATIVE_DIRS.values():
         dest = tmp_path / rel
         assert not (dest / "references" / "stale-obsolete.md").exists()
         assert (dest / "SKILL.md").read_bytes() == (CANONICAL_SKILL_DIR / "SKILL.md").read_bytes()
+
+
+def test_installer_protects_customized_skill_md_and_extra_files(tmp_path: Path) -> None:
+    install_skill("codex", scope="project", project_dir=tmp_path)
+    dest = tmp_path / TARGET_RELATIVE_DIRS["codex"]
+
+    custom_skill_text = "# Customized Local SKILL.md\nDo not clobber me.\n"
+    (dest / "SKILL.md").write_text(custom_skill_text, encoding="utf-8")
+    extra_file = dest / "custom-notes.md"
+    extra_file.write_text("User-owned local notes\n", encoding="utf-8")
+
+    dry_summary = install_skill("codex", scope="project", project_dir=tmp_path, dry_run=True)
+    assert dry_summary.targets[0].status == "conflict"
+    assert dry_summary.targets[0].conflicting_files == ("SKILL.md", "custom-notes.md")
+    assert dry_summary.targets[0].file_count == 0
+
+    blocked = install_skill("codex", scope="project", project_dir=tmp_path, force=False)
+    assert blocked.targets[0].status == "conflict"
+    assert blocked.targets[0].conflicting_files == ("SKILL.md", "custom-notes.md")
+    assert blocked.total_files_synced == 0
+    assert (dest / "SKILL.md").read_text(encoding="utf-8") == custom_skill_text
+    assert extra_file.read_text(encoding="utf-8") == "User-owned local notes\n"
+
+    forced = install_skill("codex", scope="project", project_dir=tmp_path, force=True)
+    assert forced.targets[0].status == "installed"
+    assert forced.targets[0].conflicting_files == ()
+    assert forced.total_files_synced == 1 + len(EXPECTED_REFERENCES)
+    assert (dest / "SKILL.md").read_bytes() == (CANONICAL_SKILL_DIR / "SKILL.md").read_bytes()
+    assert not extra_file.exists()
+
+
+def test_installer_idempotent_when_up_to_date(tmp_path: Path) -> None:
+    first = install_skill("claude", scope="project", project_dir=tmp_path)
+    assert first.targets[0].status == "installed"
+
+    second = install_skill("claude", scope="project", project_dir=tmp_path)
+    assert second.targets[0].status == "already_up_to_date"
+    assert second.targets[0].conflicting_files == ()
+    assert second.total_files_synced == 1 + len(EXPECTED_REFERENCES)
+
+
+def test_cli_install_skills_conflict_and_force_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from click.testing import CliRunner
+
+    import cli
+
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    res_init = runner.invoke(cli.cli, ["install-skills", "--target", "codex", "--scope", "project", "--json"])
+    assert res_init.exit_code == 0, res_init.output
+    assert json.loads(res_init.output)["targets"][0]["status"] == "installed"
+
+    dest = tmp_path / TARGET_RELATIVE_DIRS["codex"]
+    (dest / "SKILL.md").write_text("custom override", encoding="utf-8")
+
+    # cli install-skills without --force reports conflict and preserves customization
+    res_conflict = runner.invoke(cli.cli, ["install-skills", "--target", "codex", "--scope", "project", "--json"])
+    assert res_conflict.exit_code == 0, res_conflict.output
+    conflict_payload = json.loads(res_conflict.output)
+    assert conflict_payload["targets"][0]["status"] == "conflict"
+    assert conflict_payload["targets"][0]["conflicting_files"] == ["SKILL.md"]
+    assert (dest / "SKILL.md").read_text(encoding="utf-8") == "custom override"
+
+    # cli install-skills --force overwrites intentionally
+    res_force = runner.invoke(
+        cli.cli, ["install-skills", "--target", "codex", "--scope", "project", "--force", "--json"]
+    )
+    assert res_force.exit_code == 0, res_force.output
+    force_payload = json.loads(res_force.output)
+    assert force_payload["targets"][0]["status"] == "installed"
+    assert force_payload["targets"][0]["conflicting_files"] == []
+    assert (dest / "SKILL.md").read_bytes() == (CANONICAL_SKILL_DIR / "SKILL.md").read_bytes()
+
+    # python -m core.skill_installer --force also works
+    (dest / "extra.md").write_text("extra", encoding="utf-8")
+    rc = main(["--target", "codex", "--scope", "project", "--project-dir", str(tmp_path), "--force", "--json"])
+    assert rc == 0
+    mod_payload = json.loads(capsys.readouterr().out)
+    assert mod_payload["targets"][0]["status"] == "installed"
+    assert not (dest / "extra.md").exists()
 
 
 def test_installer_user_scope_and_cli_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

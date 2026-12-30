@@ -263,6 +263,24 @@ def resolve_browser_env() -> dict[str, str]:
     }
 
 
+def restrict_local_permissions(path: Path, *, is_dir: bool = False) -> None:
+    """Restrict local file/directory permissions on POSIX (0o700 dirs, 0o600 files).
+
+    Gracefully no-ops on non-POSIX platforms, non-existent paths, mocked path
+    objects, or filesystems (e.g., FAT/NTFS) that do not support chmod.
+    """
+    if os.name != "posix":
+        return
+    try:
+        target = path if isinstance(path, Path) else Path(path)
+        if not target.exists():
+            return
+        mode = 0o700 if (is_dir or target.is_dir()) else 0o600
+        target.chmod(mode)
+    except (OSError, TypeError, AttributeError, ValueError):
+        return
+
+
 def get_data_dir() -> Path:
     override = os.environ.get("APPLYFORGE_DATA_DIR", "").strip()
     if override:
@@ -326,6 +344,7 @@ def save_config(config: AppConfig) -> None:
 def _save_config_raw(config: AppConfig, strip_api_key: bool = False) -> None:
     data_dir = get_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
+    restrict_local_permissions(data_dir, is_dir=True)
     config_path = data_dir / "config.json"
     dump = config.model_dump()
     if strip_api_key:
@@ -333,6 +352,7 @@ def _save_config_raw(config: AppConfig, strip_api_key: bool = False) -> None:
         dump.get("llm", {})["provider_keys"] = {}
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(dump, f, indent=2)
+    restrict_local_permissions(config_path, is_dir=False)
 
 
 def is_first_run() -> bool:

@@ -12,6 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from config.settings import restrict_local_permissions
 from db.models import Application, FeedEvent
 
 SCHEMA_SQL = """
@@ -219,8 +220,14 @@ CREATE INDEX IF NOT EXISTS idx_cr_company ON company_research(company);
 class Database:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if not self._is_memory_db():
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            restrict_local_permissions(self.db_path.parent, is_dir=True)
         self.init_schema()
+
+    def _is_memory_db(self) -> bool:
+        raw = str(self.db_path)
+        return raw == ":memory:" or raw.startswith("file::memory:")
 
     def close(self) -> None:
         """Close database resources. No-op for per-operation connections."""
@@ -231,6 +238,10 @@ class Database:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=5000")
+        if not self._is_memory_db():
+            restrict_local_permissions(self.db_path, is_dir=False)
+            for suffix in ("-wal", "-shm"):
+                restrict_local_permissions(Path(f"{self.db_path}{suffix}"), is_dir=False)
         return conn
 
     def init_schema(self) -> None:
