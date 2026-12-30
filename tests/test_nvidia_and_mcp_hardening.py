@@ -11,7 +11,7 @@ import pytest
 import requests
 
 import mcp_server
-from config.settings import LLMConfig, resolve_env_model
+from config.settings import LLMConfig, load_local_dotenv, resolve_env_model
 from core.ai_engine import (
     DEFAULT_MODELS,
     NVIDIA_FALLBACK_MODELS,
@@ -245,3 +245,18 @@ class TestMCPTrackingIntegrity:
         # Legal state machine remains unaffected
         transition_application(db, app_id, ApplicationState.ANALYZED, actor="test")
         assert db.get_workflow_state(app_id) == ApplicationState.ANALYZED.value
+
+
+def test_load_local_dotenv_preserves_existing_env(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "# comment\nNVIDIA_MODEL='qwen/custom'\nexport NVIDIA_API_KEY=\"nvapi-from-file\"\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NVIDIA_MODEL", "existing/model")
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+
+    loaded = load_local_dotenv(env_file)
+    assert loaded == ["NVIDIA_API_KEY"]
+    assert resolve_env_model("nvidia") == "existing/model"
+    assert load_local_dotenv(tmp_path / "missing.env") == []
