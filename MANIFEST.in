@@ -9,6 +9,9 @@ include mcp_server.py
 include templates/__init__.py
 include templates/index.html
 include templates/latex/*.tex.j2
+include skills/__init__.py
+include skills/applyforge/SKILL.md
+include skills/applyforge/references/*.md
 
 recursive-include bot *.py
 recursive-include config *.py

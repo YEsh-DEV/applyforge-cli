@@ -101,7 +101,7 @@ def _mask_key(key: str) -> str:
 @click.option("--verbose", "-v", is_flag=True, help="Enable verbose debug logging.")
 @click.pass_context
 def cli(ctx: click.Context, verbose: bool) -> None:
-    """AutoApply CLI — job search, LaTeX tailoring, and assisted applications."""
+    """ApplyForge CLI — job search, LaTeX tailoring, and assisted applications."""
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
     load_local_dotenv()
@@ -115,7 +115,7 @@ def doctor(verify_keys: bool) -> None:
     cfg = load_config()
     data_dir = get_data_dir()
 
-    table = Table(title="AutoApply Diagnostics")
+    table = Table(title="ApplyForge Diagnostics")
     table.add_column("Component", style="cyan")
     table.add_column("Status", style="green")
     table.add_column("Details")
@@ -140,13 +140,26 @@ def doctor(verify_keys: bool) -> None:
             "No pdflatex/tectonic found; .tex files still generated, PDF uses ReportLab",
         )
 
-    # Playwright
+    # Playwright & browser engines
     try:
         import playwright  # noqa: F401
 
         table.add_row("Playwright", "INSTALLED", "Browser automation available")
     except ImportError:
-        table.add_row("Playwright", "MISSING", "Install playwright")
+        table.add_row("Playwright", "MISSING", "Install applyforge[browser] and playwright chromium")
+
+    try:
+        from bot.browser import detect_available_browsers, diagnose_browser_environment
+
+        active_browser = diagnose_browser_environment(cfg)
+        all_browsers = detect_available_browsers(cfg)
+        available_names = ", ".join(k for k, v in all_browsers.items() if v.available) or "none"
+        status_label = "OK" if active_browser.available else "MISSING"
+        details = active_browser.executable_path or active_browser.error or "No executable found"
+        table.add_row("Browser Engine", f"{status_label} ({active_browser.engine})", details)
+        table.add_row("Browser Engines", "DETECTED", f"{available_names} | profile: {active_browser.profile_dir}")
+    except Exception as exc:
+        table.add_row("Browser Engine", "WARN", str(exc))
 
     # LLM Providers
     if cfg:
@@ -1069,6 +1082,40 @@ def review_cmd(job_id: int, approve: bool, answers_json: Path | None) -> None:
         _get_db(), job_id, proposed_answers=answers, approve=approve
     )
     click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("install-skills")
+@click.option(
+    "--target",
+    type=click.Choice(["codex", "claude", "opencode", "all"]),
+    default="all",
+    show_default=True,
+    help="Target AI coding agent skill location.",
+)
+@click.option(
+    "--scope",
+    type=click.Choice(["project", "user"]),
+    default="project",
+    show_default=True,
+    help="Install into the current repository (project) or user home directory (user).",
+)
+@click.option("--dry-run", is_flag=True, help="Preview skill destinations without writing files.")
+@click.option("--json", "as_json", is_flag=True, help="Emit machine-readable installation output.")
+def install_skills_cmd(target: str, scope: str, dry_run: bool, as_json: bool) -> None:
+    """Install canonical ApplyForge Agent Skills into Codex, Claude Code, or OpenCode."""
+    from core.skill_installer import install_skill
+
+    summary = install_skill(
+        target=target,  # type: ignore[arg-type]
+        scope=scope,  # type: ignore[arg-type]
+        project_dir=Path.cwd(),
+        dry_run=dry_run,
+    )
+    if as_json:
+        click.echo(json.dumps(summary.to_dict(), indent=2))
+        return
+    for res in summary.targets:
+        click.echo(f"{res.target} ({res.status}): {res.destination} [{res.file_count} files]")
 
 
 @cli.command("export")

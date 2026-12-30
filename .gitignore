@@ -64,5 +64,10 @@ node_modules/
 electron/build/
 electron/dist/
 
+# Generated agent-skill installs (canonical source lives in skills/applyforge/)
+.agents/skills/applyforge/
+.claude/skills/applyforge/
+.opencode/skills/applyforge/
+
 # Claude Code memory (session-specific)
 .claude/projects/
