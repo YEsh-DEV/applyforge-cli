@@ -186,46 +186,43 @@ Personal profiles, fact banks, answer memory, `.env` keys, SQLite tracking DBs, 
 └── browser_profile/          # Dedicated local Playwright browser session
 ```
 
-## Testing
+## Testing & Verification
+
+Run the critical Phases 1–5, security, workflow, E2E browser, and bot suites:
 
 ```bash
-python -m pytest tests/ -v
+.venv/bin/ruff check core/ db/ providers/ cli.py mcp_server.py
+.venv/bin/mypy config/settings.py core/ bot/apply/base.py db/database.py db/models.py providers/ cli.py mcp_server.py
+.venv/bin/pytest -q tests/test_security_reliability_audit.py tests/test_nvidia_and_mcp_hardening.py tests/test_e2e_browser_form_smoke.py tests/test_phase1_foundation.py tests/test_workflow_integration.py tests/test_job_intelligence.py tests/test_fact_bank_provenance.py tests/test_verifier_quality.py tests/test_research_and_forms.py tests/test_bot_coverage.py tests/test_bot_loop.py
 ```
 
-1385 tests covering settings, database, API endpoints, bot logic, AI engine, scoring/filtering, resume rendering, scheduling, login flow, applier modules, i18n, accessibility, security hardening, resilience, analytics, resume versioning, knowledge base, TF-IDF scoring, LaTeX compilation, ATS scoring, resume assembly, performance, intelligence, and migration.
+See [READINESS_AUDIT_REPORT.md](docs/READINESS_AUDIT_REPORT.md) for current verification details and host limitations (for example, `pdflatex` binary availability vs. ReportLab PDF fallback).
 
 ## Tech Stack
 
 | Layer | Technology |
-|-------|-----------|
-| Backend | Python, Flask, Flask-SocketIO, gevent |
-| Database | SQLite (stdlib `sqlite3`) |
-| Browser automation | Playwright (persistent context, system Chrome) |
-| AI | Multi-provider LLM API (Anthropic, OpenAI, Google, DeepSeek) |
-| PDF generation | ReportLab (fallback), LaTeX via Jinja2 templates (KB assembly) |
-| Config | Pydantic v2 |
-| Desktop | Electron |
-| Frontend | Vanilla JS SPA (17 ES modules, no build step) |
-| i18n | JSON locale files (`static/locales/`) with `t()` translation function |
-| Accessibility | WCAG 2.1 AA (ARIA, keyboard nav, focus management, reduced motion) |
-| Tests | pytest (1385 tests, 97% coverage on core modules) |
+|---|---|
+| CLI & MCP Adapters | Click, Rich (`cli.py`), Official MCP Python SDK STDIO (`mcp_server.py`) |
+| Core Engine & Schemas | Python 3.11+, Pydantic v2 |
+| Persistence | SQLite WAL (`db/database.py`) with transactional schema migrations |
+| Browser Inspection | Playwright (headless/visible Chromium; no stealth or CAPTCHA bypass) |
+| LLM Integration | Multi-provider (`nvidia` NIM, `google` Gemini, `anthropic`, `openai`, `deepseek`) |
+| Documents | Jinja2 LaTeX templates, `pdflatex` when installed + ReportLab fallback, `PyPDF2` extraction checks |
+| Quality Gates | `pytest`, `ruff`, `mypy` |
 
-## Disclaimer
+## Safety & Usage Disclaimer
 
-> **This software is provided for educational and personal-use purposes only.**
->
-> - AutoApply automates interactions with third-party platforms (LinkedIn, Indeed, Greenhouse, Lever, Workday, Ashby). **Using automated tools may violate the Terms of Service of these platforms.** You are solely responsible for ensuring your use complies with all applicable terms, policies, and laws.
-> - The authors and contributors are **not responsible** for any consequences arising from the use of this software, including but not limited to: account suspension or termination, legal action from platform providers, rejected or misattributed job applications, or any other damages.
-> - This software is provided **"as is"** without warranty of any kind. Use it **at your own risk**.
-> - The authors do not endorse or encourage violation of any platform's Terms of Service.
+> - **Supervised use only:** ApplyForge is built as a local preparation and human-supervised workflow assistant.
+> - **Respect platform policies:** LinkedIn and Naukri are locked to `PREPARE_ONLY`, Indeed disallows third-party automated Apply (`NO_AUTOMATED_APPLY`), and CAPTCHAs/MFA/OAuth/WAF walls trigger immediate human handoff (`HUMAN_HANDOFF` / `STOP`).
+> - You remain solely responsible for reviewing tailored resumes, form answers, and employer terms before submitting any application.
 
 ## Contributing
 
-1. Fork the repo
-2. Create a feature branch (`git checkout -b feature/my-feature`)
-3. Make changes and add tests
-4. Run `python -m pytest tests/ -v` to verify
-5. Submit a pull request
+1. Fork or clone the repo (`YEsh-DEV/applyforge-cli`)
+2. Create a feature branch (`git checkout -b feat/my-change`)
+3. Make surgical changes and add tests
+4. Run `.venv/bin/ruff check`, `.venv/bin/mypy`, and `.venv/bin/pytest` to verify
+5. Open a pull request against `master`
 
 ## License
 
