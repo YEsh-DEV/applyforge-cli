@@ -51,6 +51,29 @@ def resolve_env_model(provider: str) -> str:
     return ""
 
 
+def load_local_dotenv(env_path: Path | None = None) -> list[str]:
+    """Load key=value pairs from a local .env file without overriding existing env vars."""
+    target = env_path or (Path.cwd() / ".env")
+    if not target.is_file():
+        return []
+    loaded_keys: list[str] = []
+    for raw_line in target.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = value
+            loaded_keys.append(key)
+    return loaded_keys
+
+
 def _check_keyring() -> bool:
     """Return True if the OS keyring backend is usable. Result is cached."""
     global _keyring_available
