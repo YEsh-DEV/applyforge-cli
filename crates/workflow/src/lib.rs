@@ -438,10 +438,20 @@ pub fn score_application(
     let fb = load_fact_bank(&facts_d)?;
     let skills = candidate_skills_from_facts(&fb);
 
-    let eff_desc = if description.trim().is_empty() {
-        app.job_title.as_str()
+    let fetched_desc = if description.trim().is_empty() && app.apply_url.starts_with("http") {
+        fetch_job_from_url(&app.apply_url)
+            .ok()
+            .map(|r| r.description)
+            .unwrap_or_default()
     } else {
+        String::new()
+    };
+    let eff_desc = if !description.trim().is_empty() {
         description
+    } else if !fetched_desc.is_empty() {
+        fetched_desc.as_str()
+    } else {
+        app.job_title.as_str()
     };
     let fit = assess_fit(
         &app.job_title,

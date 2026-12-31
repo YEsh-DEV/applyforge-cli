@@ -110,6 +110,9 @@ pub fn resolve_portal_name(url_str: &str, platform: Option<&str>) -> String {
     if host.contains("workday") || plat_l == "workday" {
         return "workday".to_owned();
     }
+    if host.contains("workable.com") || plat_l == "workable" {
+        return "workable".to_owned();
+    }
     if plat_l == "web_ats" {
         return "web_ats".to_owned();
     }
@@ -202,7 +205,7 @@ pub fn evaluate_portal_policy(
 
     if matches!(
         portal.as_str(),
-        "web_ats" | "greenhouse" | "lever" | "ashby" | "workday"
+        "web_ats" | "greenhouse" | "lever" | "ashby" | "workday" | "workable"
     ) {
         if !signals.site_terms_verified {
             return PolicyDecision {
@@ -394,14 +397,22 @@ pub fn mint_approved<T>(
     Ok(Approved { inner, snapshot })
 }
 
+fn canonical_field_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("input_files_input_") {
+        return "input_files_resume_upload".to_owned();
+    }
+    trimmed.to_owned()
+}
+
 #[must_use]
 pub fn compute_dom_fingerprint(fields: &[CanonicalFormField]) -> String {
     let mut normalized: Vec<Value> = fields
         .iter()
         .map(|f| {
             serde_json::json!({
-                "name": f.name.trim(),
-                "label": f.label.trim(),
+                "name": canonical_field_key(&f.name),
+                "label": canonical_field_key(&f.label),
                 "type": f.field_type.trim().to_ascii_lowercase(),
                 "required": f.required,
             })

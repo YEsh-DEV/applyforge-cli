@@ -444,8 +444,22 @@ pub fn research_company(
                     .split('.')
                     .map(str::trim)
                     .filter(|c| c.len() > 40 && c.len() < 220)
-                    .take(5)
+                    .take(8)
                 {
+                    let lower_c = chunk.to_ascii_lowercase();
+                    if [
+                        "pricing",
+                        "book a demo",
+                        "start for free",
+                        "log in",
+                        "→",
+                        "txt ",
+                    ]
+                    .iter()
+                    .any(|noise| lower_c.contains(noise))
+                    {
+                        continue;
+                    }
                     if detect_prompt_injection(chunk) {
                         injection_detected = true;
                         continue;

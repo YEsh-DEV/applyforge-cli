@@ -240,6 +240,12 @@ pub fn detect_latex_compiler() -> Option<String> {
             return Some(bin.to_owned());
         }
     }
+    if let Ok(home) = std::env::var("HOME") {
+        let local_tex = PathBuf::from(home).join(".local/bin/tectonic");
+        if local_tex.is_file() {
+            return Some(local_tex.display().to_string());
+        }
+    }
     None
 }
 
@@ -252,6 +258,9 @@ fn latex_escape(s: &str) -> String {
         .replace('_', r"\_")
         .replace('{', r"\{")
         .replace('}', r"\}")
+        .replace('–', "--")
+        .replace('—', "---")
+        .replace('·', r"$\cdot$")
 }
 
 pub fn build_grounded_resume_and_cover_letter(
@@ -582,7 +591,7 @@ fn compile_with_tex(tex_content: &str, compiler_bin: &str) -> Option<Vec<u8>> {
     let dir = tempdir().ok()?;
     let tex_path = dir.path().join("doc.tex");
     fs::write(&tex_path, tex_content).ok()?;
-    let cmd = if compiler_bin == "tectonic" {
+    let cmd = if compiler_bin.ends_with("tectonic") {
         Command::new("tectonic")
             .arg("--outdir")
             .arg(dir.path())
@@ -806,7 +815,12 @@ pub fn render_latex_package(
     let exp_ctx: Vec<ExpCtx> = exp_roles
         .into_iter()
         .map(|mut r| {
-            let parts: Vec<&str> = r.title.split(" — ").collect();
+            let sep = if r.title.contains(" --- ") {
+                " --- "
+            } else {
+                " — "
+            };
+            let parts: Vec<&str> = r.title.split(sep).collect();
             let (role_t, comp, dates) = if parts.len() >= 3 {
                 (
                     parts[0].trim().to_owned(),
@@ -837,15 +851,20 @@ pub fn render_latex_package(
             parse_subsections_into_roles(s)
                 .into_iter()
                 .map(|r| {
-                    let parts: Vec<&str> = r.title.splitn(2, " — ").collect();
+                    let sep = if r.title.contains(" --- ") {
+                        " --- "
+                    } else {
+                        " — "
+                    };
+                    let parts: Vec<&str> = r.title.splitn(2, sep).collect();
                     let (pname, pdates) = if parts.len() == 2 {
                         (parts[0].trim().to_owned(), parts[1].trim().to_owned())
                     } else {
                         (r.title, r.dates)
                     };
                     ProjCtx {
-                        name: latex_escape(&pname),
-                        dates: latex_escape(&pdates),
+                        name: pname,
+                        dates: pdates,
                         bullets: r.bullets,
                     }
                 })
