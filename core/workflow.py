@@ -105,6 +105,7 @@ def _restrict_package_outputs(paths: dict[str, Any], bundle_path: Path | None = 
 
 def _load_optional_profile(profile_path: Path | None) -> ProfileDocument | None:
     if profile_path and profile_path.exists():
+        restrict_local_permissions(profile_path.parent, is_dir=True)
         _restrict_non_example_yaml(profile_path)
         loaded = load_yaml_document(profile_path, ProfileDocument)
         return loaded if isinstance(loaded, ProfileDocument) else None
@@ -325,11 +326,17 @@ def prepare_application_package(
     if fb is not None and fb.facts:
         resolved_bullets: list[TailoredBullet]
         if bullets is None:
-            raw_bullets = [
-                ln.strip()[2:].strip()
-                for ln in resume_markdown.splitlines()
-                if ln.strip().startswith(("- ", "* "))
-            ]
+            raw_bullets: list[str] = []
+            current_heading = ""
+            for ln in resume_markdown.splitlines():
+                stripped = ln.strip()
+                if stripped.startswith("## "):
+                    current_heading = stripped[3:].strip().lower()
+                    continue
+                if stripped.startswith(("- ", "* ")) and not any(
+                    k in current_heading for k in ("skill", "educat", "academ", "tech", "tool", "stack")
+                ):
+                    raw_bullets.append(stripped[2:].strip())
             resolved_bullets = [attach_provenance(b, fb) for b in raw_bullets]
         else:
             resolved_bullets = list(bullets)
