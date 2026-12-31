@@ -35,6 +35,8 @@ pub enum DocumentError {
 
 static YEAR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(19\d{2}|20\d{2})\b").expect("regex"));
+static HTML_COMMENT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<!--.*?-->").expect("regex"));
 static GRAD_PHRASE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:class of|expected(?:\s+graduation)?|graduat(?:ing|ed|ion)?(?:\s+in)?)\s*[:\-]?\s*(20\d{2})")
         .expect("regex")
@@ -756,6 +758,9 @@ pub fn render_latex_package(
     let resume_tex_path = res_dir.join(format!("{slug}.tex"));
     let resume_pdf_path = res_dir.join(format!("{slug}.pdf"));
     fs::write(&resume_md_path, resume_markdown)?;
+    let visible_resume_md = HTML_COMMENT_RE
+        .replace_all(resume_markdown, "")
+        .into_owned();
 
     let name = profile
         .map(|p| p.personal.full_name.as_str())
@@ -768,7 +773,7 @@ pub fn render_latex_package(
         .map(|p| p.personal.linkedin_url.as_str())
         .unwrap_or("");
 
-    let sections = split_markdown_sections(resume_markdown);
+    let sections = split_markdown_sections(&visible_resume_md);
     let summary_val = sections.get("summary").cloned().unwrap_or_default();
     let skills_vec = vec![SkillCtx {
         category: "Technical Skills".to_owned(),
@@ -838,7 +843,7 @@ pub fn render_latex_package(
             },
         )?
     } else {
-        latex_escape(resume_markdown)
+        latex_escape(&visible_resume_md)
     };
     fs::write(&resume_tex_path, &tex_str)?;
 
@@ -850,7 +855,10 @@ pub fn render_latex_package(
         fs::write(&resume_pdf_path, bytes)?;
         resume_compiler = bin.clone();
     } else {
-        let md_lines: Vec<String> = resume_markdown.lines().map(str::to_owned).collect();
+        let md_lines: Vec<String> = visible_resume_md
+            .lines()
+            .map(|l| l.trim_end().to_owned())
+            .collect();
         write_plain_pdf(&md_lines, &resume_pdf_path)?;
     }
 
