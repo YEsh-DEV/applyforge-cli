@@ -167,6 +167,10 @@ pub struct PersonalInfo {
     pub linkedin_url: String,
     #[serde(default)]
     pub portfolio_url: String,
+    #[serde(default)]
+    pub github_url: String,
+    #[serde(default)]
+    pub leetcode_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

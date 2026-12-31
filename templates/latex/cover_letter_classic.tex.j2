@@ -1,42 +1,66 @@
-\documentclass[11pt,a4paper]{article}
-\usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
-\usepackage{helvet}
-\renewcommand{\familydefault}{\sfdefault}
-\usepackage[margin=0.9in]{geometry}
-\usepackage{hyperref}
-\usepackage{parskip}
+\documentclass[letterpaper,10pt]{article}
 
-\pagestyle{empty}
+\usepackage[T1]{fontenc}
+\usepackage{latexsym}
+\usepackage[empty]{fullpage}
+\usepackage{titlesec}
+\usepackage[usenames,dvipsnames]{color}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+\usepackage[english]{babel}
+\usepackage{geometry}
+\usepackage{parskip}
+\input{glyphtounicode}
+
+% Same margins and Overleaf header styling as resume template
+\geometry{top=0.5in, bottom=0.5in, left=0.5in, right=0.5in}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot{}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+\setlength{\footskip}{6pt}
+
+\urlstyle{same}
+\raggedbottom
+\raggedright
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{10pt}
+\setlength{\parskip}{9pt}
 \clubpenalty=10000
 \widowpenalty=10000
 \displaywidowpenalty=10000
 
+\pdfgentounicode=1
+
 \begin{document}
 
-% Header
+%---------- HEADING (MATCHING RESUME TEMPLATE) ----------
 \begin{center}
-    {\LARGE\bfseries \VAR{name}}\\[4pt]
-    \VAR{email}
-    \BLOCK{if phone} $\cdot$ \VAR{phone}\BLOCK{endif}
-    \BLOCK{if location} $\cdot$ \VAR{location}\BLOCK{endif}
-    \BLOCK{if linkedin_url} $\cdot$ \href{\VAR{linkedin_url}}{\VAR{linkedin_url}}\BLOCK{endif}
+  {\LARGE \scshape \VAR{name}}\\[3pt]
+  \small
+  \href{mailto:\VAR{email}}{\VAR{email}}
+  \BLOCK{if phone} $|$ \VAR{phone}\BLOCK{endif}
+  \BLOCK{if portfolio_url} $|$ \href{\VAR{portfolio_url}}{Portfolio}\BLOCK{endif}
+  \BLOCK{if linkedin_url} $|$ \href{\VAR{linkedin_url}}{LinkedIn}\BLOCK{endif}
+  \BLOCK{if github_url} $|$ \href{\VAR{github_url}}{GitHub}\BLOCK{endif}
+  \BLOCK{if leetcode_url} $|$ \href{\VAR{leetcode_url}}{LeetCode}\BLOCK{endif}
 \end{center}
-\vspace{4pt}
-\hrule
-\vspace{14pt}
+\vspace{2pt}
+\hrule height 1.0pt
+\vspace{12pt}
 
+\small
 \VAR{date}
 
 \BLOCK{if company or job_title}
 \BLOCK{if recipient_name}\VAR{recipient_name}\\\BLOCK{endif}
 \BLOCK{if company}\textbf{\VAR{company}}\\\BLOCK{endif}
-\BLOCK{if job_title}Re: Application for \VAR{job_title}\BLOCK{endif}
+\BLOCK{if job_title}\textbf{Re: Application for \VAR{job_title}}\BLOCK{endif}
 \BLOCK{endif}
 
-Dear \VAR{recipient_name | default("Hiring Manager")},
+Dear \VAR{recipient_name | default("Hiring Team")},
 
 \BLOCK{for para in paragraphs}
 \VAR{para}
@@ -44,7 +68,7 @@ Dear \VAR{recipient_name | default("Hiring Manager")},
 \BLOCK{endfor}
 \VAR{closing | default("Sincerely,")}
 
-\vspace{16pt}
+\vspace{14pt}
 \textbf{\VAR{name}}
 
 \end{document}
