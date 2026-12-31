@@ -690,12 +690,19 @@ pub fn review_and_approve_application(
         return Ok(None);
     }
 
-    let ver = store.get_latest_verification_report(application_id)?;
-    if let Some(v) = ver
-        && v.get("passed").and_then(Value::as_bool) != Some(true)
-    {
+    let Some(ver) = store.get_latest_verification_report(application_id)? else {
+        return Err(WorkflowError::Validation(
+            "Cannot approve application: missing verification report".to_owned(),
+        ));
+    };
+    if ver.get("passed").and_then(Value::as_bool) != Some(true) {
         return Err(WorkflowError::Validation(
             "Cannot approve application: verification failed".to_owned(),
+        ));
+    }
+    if ver.get("resume_sha256").and_then(Value::as_str) != app.resume_sha256.as_deref() {
+        return Err(WorkflowError::Validation(
+            "Cannot approve application: stale verification report for modified resume".to_owned(),
         ));
     }
     if cur != Some(ApplicationState::ApplicationReady) {
@@ -1077,6 +1084,7 @@ pub fn run_guided_application_session(
                 Some(&cl_pdf_str)
             },
             keep_open_ms: opts.keep_open_ms,
+            headless_override: None,
         }) {
             Ok(p) => prefill_result = Some(p),
             Err(e) => failure = Some(classify_workflow_failure("form", &e.to_string())),

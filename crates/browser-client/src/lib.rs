@@ -70,6 +70,15 @@ pub fn resolve_sidecar_script() -> PathBuf {
     {
         return PathBuf::from(p.trim());
     }
+    for rel in [
+        "sidecar/playwright/index.mjs",
+        "../../sidecar/playwright/index.mjs",
+    ] {
+        let p = PathBuf::from(rel);
+        if p.exists() {
+            return p;
+        }
+    }
     PathBuf::from("sidecar/playwright/index.mjs")
 }
 
@@ -157,10 +166,20 @@ pub fn inspect_form_controls(
     data_dir: &Path,
     site_terms_verified: bool,
 ) -> Result<BrowserInspectResponse, BrowserError> {
+    inspect_form_controls_with_headless(url, data_dir, site_terms_verified, None)
+}
+
+pub fn inspect_form_controls_with_headless(
+    url: &str,
+    data_dir: &Path,
+    site_terms_verified: bool,
+    headless_override: Option<bool>,
+) -> Result<BrowserInspectResponse, BrowserError> {
     if let Err(blocked) = check_policy_before_sidecar(url, site_terms_verified) {
         return Ok(*blocked);
     }
-    let (browser, headless, profile_dir) = detect_browser_settings(data_dir);
+    let (browser, env_headless, profile_dir) = detect_browser_settings(data_dir);
+    let headless = headless_override.unwrap_or(env_headless);
     let target = route_form_url(url);
     invoke_sidecar(&serde_json::json!({
         "command": "inspect",
@@ -184,6 +203,7 @@ pub struct PrefillRequest<'a> {
     pub resume_path: Option<&'a str>,
     pub cover_letter_path: Option<&'a str>,
     pub keep_open_ms: u64,
+    pub headless_override: Option<bool>,
 }
 
 pub fn prefill_form_and_pause(
@@ -202,7 +222,8 @@ pub fn prefill_form_and_pause(
     )
     .map_err(|e| BrowserError::SafetyViolation(e.to_string()))?;
 
-    let (browser, headless, profile_dir) = detect_browser_settings(req.data_dir);
+    let (browser, env_headless, profile_dir) = detect_browser_settings(req.data_dir);
+    let headless = req.headless_override.unwrap_or(env_headless);
     let target = route_form_url(req.url);
     let mut file_uploads = serde_json::Map::new();
     if let Some(r) = req.resume_path {
