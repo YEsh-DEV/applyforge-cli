@@ -397,6 +397,13 @@ def _clean_text_for_metrics(text: str, extra_phone: str = "") -> str:
         cleaned,
         flags=re.IGNORECASE,
     )
+    cleaned = re.sub(
+        r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+        r"Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+\d{4}\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     return cleaned
 
 
@@ -743,6 +750,7 @@ def _check_technologies(
             for tech in fact.technologies:
                 if tech.strip():
                     verified_techs.add(_normalize_tech(tech))
+                    verified_techs.update(_extract_technologies(tech, strict_prose=False))
         for claim in fact.claims:
             if claim.verified:
                 for tech in _extract_technologies(claim.text, strict_prose=False):
@@ -822,14 +830,19 @@ def _check_education_consistency(
     # Collect graduation years from resume education section and explicit phrases
     resume_grad_years: set[str] = set()
     if edu_section:
-        for m in _GRAD_PHRASE_RE.finditer(edu_section):
+        edu_lines = [ln for ln in edu_section.splitlines() if ln.strip()]
+        primary_edu = "\n".join(
+            ln for ln in edu_lines if not re.search(r"\b(?:exchange|visiting|study abroad)\b", ln, re.I)
+        )
+        scan_edu = primary_edu or edu_section
+        for m in _GRAD_PHRASE_RE.finditer(scan_edu):
             resume_grad_years.add(m.group(1))
-        for m in _DATE_RANGE_RE.finditer(edu_section):
+        for m in _DATE_RANGE_RE.finditer(scan_edu):
             end_tok = m.group(1)
             if _YEAR_RE.fullmatch(end_tok):
                 resume_grad_years.add(end_tok)
         if not resume_grad_years:
-            for m in _YEAR_RE.finditer(edu_section):
+            for m in _YEAR_RE.finditer(scan_edu):
                 resume_grad_years.add(m.group(1))
     for m in _GRAD_PHRASE_RE.finditer(bundle.resume_markdown):
         resume_grad_years.add(m.group(1))
