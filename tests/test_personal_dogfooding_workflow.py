@@ -259,11 +259,11 @@ def test_failure_classification_and_browser_policy_block(tmp_path: Path) -> None
     assert blocked["blocked"] is True
     assert blocked["action"] == "prepare_only"
 
-    # Simulated 403 inspection must return STOP without raising
+    # Simulated 403 inspection on a permitted ATS portal must return STOP without raising
     fake_page = MagicMock()
     fake_page.goto.return_value = SimpleNamespace(status=403)
     with patch("bot.browser.BrowserManager.get_page", return_value=fake_page), patch("bot.browser.BrowserManager.close"):
-        out = inspect_url_form_fields("https://careers.example.com/apply/1", site_terms_verified=True)
+        out = inspect_url_form_fields("https://boards.greenhouse.io/exampleco/jobs/1", site_terms_verified=True)
         assert out["blocked"] is True
         assert out["action"] == "stop"
 
