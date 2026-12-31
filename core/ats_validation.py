@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import io
 import re
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
-from typing import Union
+from typing import Literal, Union
 
-from core.contracts import ATSExtractionReport, VerificationIssue
+from core.contracts import ATSExtractionReport, VerificationIssue, VisualPageMetric, VisualQAReport
 
 PDFInput = Union[bytes, bytearray, str, Path]
 
@@ -41,6 +44,40 @@ _FORMAL_SALUTATION_RE = re.compile(r"^\s*dear\s+\S+", re.IGNORECASE | re.MULTILI
 _FORMAL_CLOSING_RE = re.compile(
     r"^\s*(?:sincerely|best\s+regards|regards|thank\s+you|respectfully)\b",
     re.IGNORECASE,
+)
+_LIGATURE_RE = re.compile(r"[\ufb00-\ufb06]")
+_SYMBOL_EMOJI_RE = re.compile(r"[\u2600-\u27bf\u2500-\u25ff\U0001F000-\U0001FAFF]")
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff\u00ad]")
+
+_DATE_STYLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("iso_ym", re.compile(r"\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])\b")),
+    ("slash_my", re.compile(r"\b(?:0?[1-9]|1[0-2])/(?:19|20)\d{2}\b")),
+    (
+        "full_month",
+        re.compile(
+            r"\b(?:January|February|March|April|August|September|October|November|December)\s+(?:19|20)\d{2}\b"
+        ),
+    ),
+    (
+        "abbr_month",
+        re.compile(r"\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(?:19|20)\d{2}\b"),
+    ),
+)
+
+_CLICHE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("stock_ai_phrase", re.compile(r"\b(?:delve|tapestry|testament|pivotal|realm|plethora|myriad)\b", re.I)),
+    ("cliche_verb", re.compile(r"\b(?:spearhead\w*|synerg\w*|revolutioniz\w*|pioneer\w*)\b", re.I)),
+    ("buzzword_adj", re.compile(r"\b(?:results-driven|detail-oriented|self-starter|proven track record|thought leader\w*)\b", re.I)),
+    ("cliche_opener", re.compile(r"\b(?:I am excited to apply|I am thrilled to apply|Please find my resume attached)\b", re.I)),
+)
+_PASSIVE_BULLET_OPENER_RE = re.compile(
+    r"^(?:Assisted|Helped|Participated|Supported|Contributed to|Involved in|Worked on|Responsible for|Duties included)\b",
+    re.I,
+)
+_BULLET_PRONOUN_RE = re.compile(r"(?<![\w/-])(I|[Mm]e|[Mm]y|[Ww]e|[Oo]ur|us)(?![\w/-])")
+_TRAILING_ING_RIDER_RE = re.compile(
+    r",\s+(?:ensuring|enabling|fostering|driving|resulting in|showcasing|highlighting|demonstrating|leveraging)\b",
+    re.I,
 )
 
 
@@ -396,3 +433,350 @@ def validate_cover_letter_format(cover_letter_text: str) -> list[VerificationIss
             )
 
     return issues
+
+
+def validate_typography_and_dates(text: str, *, doc_label: str = "Resume") -> list[VerificationIssue]:
+    """Detect Unicode ligatures, emojis/icons, zero-width chars, and mixed date formats."""
+    stripped = (text or "").strip()
+    if not stripped:
+        return []
+
+    issues: list[VerificationIssue] = []
+    if _LIGATURE_RE.search(stripped):
+        issues.append(
+            VerificationIssue(
+                severity="warning",
+                category="ats_pdf",
+                message=f"{doc_label} contains Unicode ligature glyph(s) that can split words in ATS parsers",
+            )
+        )
+    if _SYMBOL_EMOJI_RE.search(stripped):
+        issues.append(
+            VerificationIssue(
+                severity="warning",
+                category="ats_pdf",
+                message=f"{doc_label} contains icon/emoji/box-drawing symbols that may break ATS extraction",
+            )
+        )
+    if _ZERO_WIDTH_RE.search(stripped):
+        issues.append(
+            VerificationIssue(
+                severity="warning",
+                category="ats_pdf",
+                message=f"{doc_label} contains hidden zero-width or soft-hyphen characters",
+            )
+        )
+
+    matched_styles = [name for name, pat in _DATE_STYLE_PATTERNS if pat.search(stripped)]
+    if len(matched_styles) >= 2:
+        issues.append(
+            VerificationIssue(
+                severity="warning",
+                category="consistency",
+                message=f"{doc_label} mixes incompatible date formats ({', '.join(matched_styles)})",
+                detail="Use one consistent format such as 'Mon YYYY - Mon YYYY' across all entries",
+            )
+        )
+    return issues
+
+
+def lint_human_voice(
+    text: str,
+    *,
+    doc_type: Literal["resume", "cover_letter"] = "resume",
+) -> list[VerificationIssue]:
+    """Advisory human-voice lint (never forces numeric metrics or rejects valid technical terms)."""
+    stripped = (text or "").strip()
+    if not stripped:
+        return []
+
+    issues: list[VerificationIssue] = []
+    doc_label = "Resume" if doc_type == "resume" else "Cover letter"
+
+    for _, pat in _CLICHE_PATTERNS:
+        m = pat.search(stripped)
+        if m:
+            issues.append(
+                VerificationIssue(
+                    severity="warning",
+                    category="style",
+                    message=f"{doc_label} contains generic cliché phrasing: '{m.group(0)}'",
+                )
+            )
+
+    if doc_type == "resume":
+        openers: dict[str, int] = {}
+        for idx, match in enumerate(_BULLET_LINE_RE.finditer(stripped), start=1):
+            bullet = match.group(1).strip()
+            if _PASSIVE_BULLET_OPENER_RE.match(bullet):
+                issues.append(
+                    VerificationIssue(
+                        severity="warning",
+                        category="style",
+                        message=f"Resume bullet #{idx} opens with passive/bystander phrasing",
+                        detail=bullet[:100],
+                    )
+                )
+            if _BULLET_PRONOUN_RE.search(bullet):
+                issues.append(
+                    VerificationIssue(
+                        severity="warning",
+                        category="style",
+                        message=f"Resume bullet #{idx} uses first-person pronouns",
+                        detail=bullet[:100],
+                    )
+                )
+            if _TRAILING_ING_RIDER_RE.search(bullet):
+                issues.append(
+                    VerificationIssue(
+                        severity="warning",
+                        category="style",
+                        message=f"Resume bullet #{idx} appends a trailing ', -ing' filler clause",
+                        detail=bullet[:100],
+                    )
+                )
+            first_word = bullet.split(None, 1)[0].lower() if bullet.split() else ""
+            if first_word:
+                openers[first_word] = openers.get(first_word, 0) + 1
+
+        repeated = [w for w, count in openers.items() if count >= 3]
+        if repeated:
+            issues.append(
+                VerificationIssue(
+                    severity="warning",
+                    category="style",
+                    message=f"Resume repeats the same opening verb >= 3 times: {', '.join(sorted(repeated))}",
+                )
+            )
+    else:
+        for line_idx, line in enumerate(stripped.splitlines(), start=1):
+            if _TRAILING_ING_RIDER_RE.search(line):
+                issues.append(
+                    VerificationIssue(
+                        severity="warning",
+                        category="style",
+                        message=f"Cover letter line {line_idx} uses a trailing ', -ing' filler clause",
+                    )
+                )
+                break
+
+    return issues
+
+
+def check_keyword_survival(source_markdown: str, pdf_text: str, keywords: list[str] | None = None) -> list[str]:
+    """Return keywords present in *source_markdown* that vanished in extracted *pdf_text*."""
+    src_norm = _WHITESPACE_RE.sub(" ", (source_markdown or "").lower())
+    pdf_norm = _WHITESPACE_RE.sub(" ", (pdf_text or "").lower())
+    candidates = keywords or re.findall(r"[A-Za-z][A-Za-z0-9.+#/-]{2,}", source_markdown or "")
+    seen: set[str] = set()
+    missing: list[str] = []
+    for kw in candidates:
+        low = kw.strip().lower()
+        if not low or low in seen or len(low) < 3:
+            continue
+        seen.add(low)
+        if low in src_norm and low not in pdf_norm:
+            missing.append(kw)
+    return missing[:20]
+
+
+def render_pdf_pages_to_png(
+    pdf_path: Path,
+    output_dir: Path | None = None,
+    *,
+    dpi: int = 100,
+) -> list[Path]:
+    """Render all pages of *pdf_path* to PNG images using ``pdftoppm`` when installed."""
+    if not shutil.which("pdftoppm") or not pdf_path.is_file():
+        return []
+    target_dir = output_dir or pdf_path.parent
+    target_dir.mkdir(parents=True, exist_ok=True)
+    prefix = target_dir / f"{pdf_path.stem}_page"
+    for old in target_dir.glob(f"{pdf_path.stem}_page-*.png"):
+        old.unlink()
+    proc = subprocess.run(
+        ["pdftoppm", "-png", "-r", str(dpi), str(pdf_path), str(prefix)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return []
+    return sorted(target_dir.glob(f"{pdf_path.stem}_page-*.png"))
+
+
+def _inspect_png_page(png_path: Path) -> tuple[float, bool, bool]:
+    """Return (ink_ratio, is_blank, edge_clipping_detected) via Pillow if available."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return 0.0, False, False
+
+    with Image.open(png_path) as im:
+        gray = im.convert("L")
+        w, h = gray.size
+        pixels: list[int] = list(gray.tobytes())
+        total = max(len(pixels), 1)
+        dark = sum(1 for v in pixels if v < 240)
+        ink_ratio = dark / total
+        is_blank = ink_ratio < 0.002
+
+        # Check outer 5px frame for non-white ink indicating clipped/overflowing text.
+        border_dark = False
+        margin = 5
+        for y in range(h):
+            row_off = y * w
+            if y < margin or y >= h - margin:
+                if any(pixels[row_off + x] < 200 for x in range(w)):
+                    border_dark = True
+                    break
+            else:
+                if any(pixels[row_off + x] < 200 for x in range(margin)) or any(
+                    pixels[row_off + x] < 200 for x in range(max(w - margin, 0), w)
+                ):
+                    border_dark = True
+                    break
+        return ink_ratio, is_blank, border_dark
+
+
+def inspect_pdf_visual_layout(
+    pdf_bytes_or_path: PDFInput,
+    *,
+    source_markdown: str = "",
+    render_dir: Path | None = None,
+    max_pages: int = 2,
+    keywords: list[str] | None = None,
+) -> VisualQAReport:
+    """Run deterministic PDF text, font, widow, overflow, and rendered-PNG checks.
+
+    Sets ``visually_inspected=False`` — code metrics do not substitute for viewing
+    rendered page images with human or multimodal inspection.
+    """
+    ats = validate_pdf_ats_readability(pdf_bytes_or_path)
+    warnings = list(ats.warnings)
+    errors: list[str] = []
+    if not ats.readable:
+        errors.append("PDF failed plain-text ATS extraction")
+    if ats.page_count > max_pages:
+        warnings.append(f"PDF spans {ats.page_count} pages (expected <= {max_pages})")
+
+    widows: list[str] = []
+    font_warnings: list[str] = []
+    page_texts: list[str] = []
+
+    try:
+        from PyPDF2 import PdfReader
+
+        stream_or_path: io.BytesIO | str = (
+            io.BytesIO(bytes(pdf_bytes_or_path))
+            if isinstance(pdf_bytes_or_path, (bytes, bytearray))
+            else str(pdf_bytes_or_path)
+        )
+        reader = PdfReader(stream_or_path)
+        for p_idx, page in enumerate(reader.pages, start=1):
+            text = page.extract_text() or ""
+            page_texts.append(text)
+            for line in text.splitlines():
+                stripped_line = line.strip()
+                words = stripped_line.split()
+                if (
+                    len(words) == 1
+                    and 2 <= len(stripped_line) <= 14
+                    and not stripped_line.isupper()
+                    and stripped_line.lower().rstrip(",") not in {"sincerely", "regards", "respectfully"}
+                ):
+                    widows.append(f"p{p_idx}: '{stripped_line}'")
+            try:
+                resources = page.get("/Resources") or {}
+                fonts = resources.get("/Font") if hasattr(resources, "get") else None
+                if fonts and hasattr(fonts, "items"):
+                    for fname, fref in fonts.items():
+                        fobj = fref.get_object() if hasattr(fref, "get_object") else fref
+                        desc = fobj.get("/FontDescriptor") if hasattr(fobj, "get") else None
+                        if desc and hasattr(desc, "get_object"):
+                            desc_obj = desc.get_object()
+                            has_embed = any(
+                                k in desc_obj for k in ("/FontFile", "/FontFile2", "/FontFile3")
+                            )
+                            if not has_embed:
+                                font_warnings.append(f"p{p_idx} font {fname} may rely on viewer substitution")
+            except Exception as exc:
+                warnings.append(f"Font check skipped on page {p_idx}: {exc}")
+    except Exception as exc:
+        warnings.append(f"Detailed PyPDF2 structure scan skipped: {exc}")
+
+    full_extracted = "\n".join(page_texts)
+    missing_keywords = check_keyword_survival(source_markdown, full_extracted, keywords=keywords) if source_markdown else []
+    if missing_keywords:
+        warnings.append(f"Words from markdown missing in PDF text: {', '.join(missing_keywords[:8])}")
+    if widows:
+        warnings.append(f"Potential single-word trailing widow lines: {', '.join(widows[:5])}")
+
+    png_paths: list[Path] = []
+    temp_ctx: tempfile.TemporaryDirectory[str] | None = None
+    pdf_file: Path | None = None
+    if isinstance(pdf_bytes_or_path, (str, Path)) and Path(pdf_bytes_or_path).is_file():
+        pdf_file = Path(pdf_bytes_or_path)
+    elif isinstance(pdf_bytes_or_path, (bytes, bytearray)) and pdf_bytes_or_path:
+        temp_ctx = tempfile.TemporaryDirectory(prefix="af-vqa-")
+        pdf_file = Path(temp_ctx.name) / "doc.pdf"
+        pdf_file.write_bytes(bytes(pdf_bytes_or_path))
+
+    try:
+        if pdf_file is not None:
+            target_png_dir = render_dir or pdf_file.parent
+            png_paths = render_pdf_pages_to_png(pdf_file, output_dir=target_png_dir)
+
+        page_metrics: list[VisualPageMetric] = []
+        blank_pages: list[int] = []
+        clipped_pages: list[int] = []
+        underfilled_pages: list[int] = []
+
+        for idx in range(1, ats.page_count + 1):
+            p_text = page_texts[idx - 1] if idx - 1 < len(page_texts) else ""
+            png = png_paths[idx - 1] if idx - 1 < len(png_paths) else None
+            ink_ratio, is_blank, clipped = _inspect_png_page(png) if png else (0.0, False, False)
+            if png is None and len(p_text.strip()) == 0:
+                is_blank = True
+            if is_blank:
+                blank_pages.append(idx)
+                errors.append(f"Unexpected blank page {idx}")
+            if clipped:
+                clipped_pages.append(idx)
+                warnings.append(f"Edge clipping or overflow near outer margin on page {idx}")
+            if ats.page_count > 1 and idx == ats.page_count:
+                if (png and ink_ratio < 0.015) or len(p_text.strip()) < 180:
+                    underfilled_pages.append(idx)
+                    warnings.append(f"Trailing page {idx} appears sparsely filled (consider trimming to {ats.page_count - 1} page(s))")
+
+            page_metrics.append(
+                VisualPageMetric(
+                    page_number=idx,
+                    ink_ratio=round(ink_ratio, 5),
+                    is_blank=is_blank,
+                    edge_clipping_detected=clipped,
+                    text_char_count=len(p_text.strip()),
+                    widow_lines=[w for w in widows if w.startswith(f"p{idx}:")],
+                )
+            )
+    finally:
+        persisted_paths = [str(p) for p in png_paths] if render_dir else []
+        if temp_ctx is not None:
+            temp_ctx.cleanup()
+
+    passed = ats.readable and not blank_pages and not errors
+    return VisualQAReport(
+        readable=ats.readable,
+        page_count=ats.page_count,
+        rendered_png_paths=persisted_paths,
+        pages=page_metrics,
+        blank_pages=blank_pages,
+        clipped_pages=clipped_pages,
+        underfilled_pages=underfilled_pages,
+        font_warnings=font_warnings[:10],
+        missing_keywords=missing_keywords,
+        warnings=warnings,
+        errors=errors,
+        visually_inspected=False,
+        passed=passed,
+    )

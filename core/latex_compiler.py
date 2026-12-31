@@ -523,12 +523,15 @@ def build_cover_letter_context(
     profile_name_l = (getattr(profile, "full_name", "") or "").lower().strip()
     if raw_paras:
         last_lines = [ln.strip() for ln in raw_paras[-1].splitlines() if ln.strip()]
-        if last_lines and last_lines[0].lower().rstrip(",") in signoffs:
-            if len(last_lines) == 1 or (len(last_lines) == 2 and last_lines[1].lower() == profile_name_l):
+        if last_lines and last_lines[0].lower().rstrip(",:") in signoffs:
+            if (
+                len(last_lines) == 1
+                or (len(last_lines) == 2 and (not profile_name_l or last_lines[1].lower() == profile_name_l or len(last_lines[1].split()) <= 4))
+            ):
                 raw_paras = raw_paras[:-1]
     if raw_paras and profile_name_l and raw_paras[-1].lower() == profile_name_l:
         raw_paras = raw_paras[:-1]
-    if raw_paras and raw_paras[-1].lower().rstrip(",") in signoffs:
+    if raw_paras and raw_paras[-1].lower().rstrip(",:") in signoffs:
         raw_paras = raw_paras[:-1]
 
     phone = ""

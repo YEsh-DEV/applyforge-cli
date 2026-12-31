@@ -102,7 +102,7 @@ class TailoredDocumentBundle(BaseModel):
 
 class VerificationIssue(BaseModel):
     severity: Literal["error", "warning"]
-    category: Literal["claim", "metric", "technology", "education", "consistency", "ats_pdf"]
+    category: Literal["claim", "metric", "technology", "education", "consistency", "ats_pdf", "style"]
     message: str
     detail: str = ""
 
@@ -113,6 +113,31 @@ class ATSExtractionReport(BaseModel):
     page_count: int = 0
     extracted_preview: str = ""
     warnings: list[str] = Field(default_factory=list)
+
+
+class VisualPageMetric(BaseModel):
+    page_number: int
+    ink_ratio: float
+    is_blank: bool = False
+    edge_clipping_detected: bool = False
+    text_char_count: int = 0
+    widow_lines: list[str] = Field(default_factory=list)
+
+
+class VisualQAReport(BaseModel):
+    readable: bool
+    page_count: int = 0
+    rendered_png_paths: list[str] = Field(default_factory=list)
+    pages: list[VisualPageMetric] = Field(default_factory=list)
+    blank_pages: list[int] = Field(default_factory=list)
+    clipped_pages: list[int] = Field(default_factory=list)
+    underfilled_pages: list[int] = Field(default_factory=list)
+    font_warnings: list[str] = Field(default_factory=list)
+    missing_keywords: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    visually_inspected: bool = False
+    passed: bool = True
 
 
 class VerificationReport(BaseModel):
@@ -176,8 +201,11 @@ class CanonicalFormField(BaseModel):
     label: str
     control_type: Literal["text", "textarea", "number", "select", "radio", "checkbox", "file", "unknown"] = "text"
     semantic_type: str = "unknown"
+    taxonomy_category: str = "other_unknown"
     required: bool = False
     options: list[str] = Field(default_factory=list)
+    max_length: int | None = None
+    expected_format: str = ""
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     requires_user_confirmation: bool = True
 
@@ -186,11 +214,14 @@ class FormAnswerDraft(BaseModel):
     field_id: str
     label: str
     semantic_type: str
+    taxonomy_category: str = "other_unknown"
     proposed_value: Any = None
     state: AnswerState = AnswerState.UNKNOWN
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     requires_user_confirmation: bool = True
     source: str = ""
+    evidence_refs: list[str] = Field(default_factory=list)
+    validation_errors: list[str] = Field(default_factory=list)
 
 
 class CanonicalFormPlan(BaseModel):
