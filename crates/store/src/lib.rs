@@ -237,11 +237,14 @@ impl SqliteStore {
             .filter_map(Result::ok)
             .collect();
         for col in [
+            "salary",
+            "cover_letter_path",
             "description_path",
             "requisition_id",
             "resume_sha256",
             "fit_decision",
             "scam_status",
+            "error_message",
         ] {
             if !cols.iter().any(|c| c == col) {
                 conn.execute(
@@ -375,10 +378,15 @@ impl SqliteStore {
             params![status, platform, limit as i64],
             Self::map_application,
         )?;
-        Ok(rows.filter_map(Result::ok).collect())
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     fn map_application(r: &rusqlite::Row<'_>) -> rusqlite::Result<ApplicationRecord> {
+        let raw_score: f64 = r.get(7).unwrap_or(0.0);
         Ok(ApplicationRecord {
             id: r.get(0)?,
             external_id: r.get(1)?,
@@ -387,7 +395,7 @@ impl SqliteStore {
             company: r.get(4)?,
             location: r.get(5)?,
             apply_url: r.get(6)?,
-            match_score: r.get(7)?,
+            match_score: raw_score.round() as i32,
             resume_path: r.get(8)?,
             cover_letter_path: r.get(9)?,
             cover_letter_text: r.get(10)?,
