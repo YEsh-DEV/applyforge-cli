@@ -113,7 +113,11 @@ pub fn resolve_portal_name(url_str: &str, platform: Option<&str>) -> String {
     if host.contains("workable.com") || plat_l == "workable" {
         return "workable".to_owned();
     }
-    if plat_l == "web_ats" {
+    if host.contains("tally.so")
+        || host.contains("forms.cloud.microsoft")
+        || host.contains("recruit41.com")
+        || plat_l == "web_ats"
+    {
         return "web_ats".to_owned();
     }
     "unknown".to_owned()
