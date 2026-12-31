@@ -10,8 +10,9 @@ import json
 import logging
 import os
 from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 _logger = logging.getLogger(__name__)
 
@@ -216,6 +217,17 @@ class LatexConfig(BaseModel):
     margin: str = "0.75in"
 
 
+class BrowserConfig(BaseModel):
+    """Typed browser engine configuration using ApplyForge-owned profiles only."""
+
+    engine: Literal["chromium", "brave", "chrome"] = "chromium"
+    executable_path: str = ""
+    headless: bool | None = None
+    profile_dir: str = ""
+    launch_timeout_ms: int = Field(default=30000, ge=1000)
+    navigation_timeout_ms: int = Field(default=30000, ge=1000)
+
+
 class BotConfig(BaseModel):
     enabled_platforms: list[str] = ["linkedin", "indeed"]
     min_match_score: int = 75
@@ -236,11 +248,43 @@ class AppConfig(BaseModel):
     llm: LLMConfig = LLMConfig()
     resume_reuse: ResumeReuseConfig = ResumeReuseConfig()
     latex: LatexConfig = LatexConfig()
+    browser: BrowserConfig = BrowserConfig()
     company_blacklist: list[str] = []
     version: str = "2.0"
 
 
+def resolve_browser_env() -> dict[str, str]:
+    """Return APPLYFORGE_BROWSER* overrides from environment."""
+    return {
+        "engine": os.environ.get("APPLYFORGE_BROWSER", "").strip().lower(),
+        "executable_path": os.environ.get("APPLYFORGE_BROWSER_EXECUTABLE", "").strip(),
+        "headless": os.environ.get("APPLYFORGE_BROWSER_HEADLESS", "").strip().lower(),
+        "profile_dir": os.environ.get("APPLYFORGE_BROWSER_PROFILE", "").strip(),
+    }
+
+
+def restrict_local_permissions(path: Path, *, is_dir: bool = False) -> None:
+    """Restrict local file/directory permissions on POSIX (0o700 dirs, 0o600 files).
+
+    Gracefully no-ops on non-POSIX platforms, non-existent paths, mocked path
+    objects, or filesystems (e.g., FAT/NTFS) that do not support chmod.
+    """
+    if os.name != "posix":
+        return
+    try:
+        target = path if isinstance(path, Path) else Path(path)
+        if not target.exists():
+            return
+        mode = 0o700 if (is_dir or target.is_dir()) else 0o600
+        target.chmod(mode)
+    except (OSError, TypeError, AttributeError, ValueError):
+        return
+
+
 def get_data_dir() -> Path:
+    override = os.environ.get("APPLYFORGE_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
     return Path.home() / ".autoapply"
 
 
@@ -300,6 +344,7 @@ def save_config(config: AppConfig) -> None:
 def _save_config_raw(config: AppConfig, strip_api_key: bool = False) -> None:
     data_dir = get_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
+    restrict_local_permissions(data_dir, is_dir=True)
     config_path = data_dir / "config.json"
     dump = config.model_dump()
     if strip_api_key:
@@ -307,6 +352,7 @@ def _save_config_raw(config: AppConfig, strip_api_key: bool = False) -> None:
         dump.get("llm", {})["provider_keys"] = {}
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(dump, f, indent=2)
+    restrict_local_permissions(config_path, is_dir=False)
 
 
 def is_first_run() -> bool:

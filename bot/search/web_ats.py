@@ -11,8 +11,8 @@ import hashlib
 import html
 import logging
 import re
-from typing import TYPE_CHECKING, Iterator
-from urllib.parse import urlparse
+from typing import TYPE_CHECKING, Any, Iterator
+from urllib.parse import parse_qs, urlparse
 
 import requests
 
@@ -193,7 +193,7 @@ def fetch_job_from_url(url: str) -> RawJob:
     host = (parsed.hostname or "").lower()
     parts = [p for p in parsed.path.split("/") if p]
 
-    # Direct Greenhouse job URL: boards.greenhouse.io/{slug}/jobs/{id}
+    # Direct Greenhouse job URL: boards.greenhouse.io/{slug}/jobs/{id} or job-boards.greenhouse.io/{slug}/jobs/{id}
     if "greenhouse.io" in host and len(parts) >= 3 and parts[1] == "jobs":
         slug, job_id = parts[0], parts[2]
         api_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}"
@@ -202,15 +202,39 @@ def fetch_job_from_url(url: str) -> RawJob:
         data = resp.json()
         return RawJob(
             title=data.get("title", ""),
-            company=slug.replace("-", " ").title(),
+            company=data.get("company_name") or slug.replace("-", " ").title(),
             location=(data.get("location") or {}).get("name", ""),
             salary=None,
             description=_strip_html(data.get("content", "")),
-            apply_url=url,
+            apply_url=data.get("absolute_url") or url,
             platform="greenhouse",
             external_id=f"gh-{slug}-{job_id}",
             posted_at=data.get("updated_at"),
         )
+
+    # Embedded Greenhouse URL with ?gh_jid={id} (greenhouse.io or custom career domain like databricks.com)
+    gh_jid = (parse_qs(parsed.query).get("gh_jid") or [""])[0].strip()
+    if gh_jid:
+        if "greenhouse.io" in host and parts:
+            slug = parts[0]
+        else:
+            slug = host.removeprefix("www.").removeprefix("careers.").removeprefix("jobs.").split(".")[0]
+        if slug:
+            api_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{gh_jid}"
+            resp = requests.get(api_url, headers={"User-Agent": _USER_AGENT}, timeout=_REQUEST_TIMEOUT)
+            if resp.ok:
+                data = resp.json()
+                return RawJob(
+                    title=data.get("title", ""),
+                    company=data.get("company_name") or slug.replace("-", " ").title(),
+                    location=(data.get("location") or {}).get("name", ""),
+                    salary=None,
+                    description=_strip_html(data.get("content", "")),
+                    apply_url=data.get("absolute_url") or url,
+                    platform="greenhouse",
+                    external_id=f"gh-{slug}-{gh_jid}",
+                    posted_at=data.get("updated_at"),
+                )
 
     # Direct Lever job URL: jobs.lever.co/{slug}/{id}
     if "lever.co" in host and len(parts) >= 2:
@@ -219,17 +243,52 @@ def fetch_job_from_url(url: str) -> RawJob:
         resp = requests.get(api_url, headers={"User-Agent": _USER_AGENT}, timeout=_REQUEST_TIMEOUT)
         resp.raise_for_status()
         data = resp.json()
+        list_sections: list[str] = []
+        for lst in data.get("lists") or []:
+            if isinstance(lst, dict):
+                heading = str(lst.get("text") or "").strip()
+                items_txt = _strip_html(str(lst.get("content") or ""))
+                if heading or items_txt:
+                    list_sections.append(f"{heading}\n{items_txt}".strip())
+        base_desc = _strip_html(data.get("description", "") or data.get("descriptionPlain", ""))
+        full_desc = "\n\n".join(part for part in [base_desc, *list_sections] if part)
         return RawJob(
             title=data.get("text", ""),
             company=slug.replace("-", " ").title(),
             location=(data.get("categories") or {}).get("location", ""),
             salary=None,
-            description=_strip_html(data.get("description", "") or data.get("descriptionPlain", "")),
-            apply_url=url,
+            description=full_desc,
+            apply_url=data.get("hostedUrl") or url,
             platform="lever",
             external_id=f"lever-{slug}-{job_id}",
-            posted_at=None,
+            posted_at=str(data.get("createdAt")) if data.get("createdAt") else None,
         )
+
+    # Direct Ashby job URL: jobs.ashbyhq.com/{slug}/{id}
+    if "ashbyhq.com" in host and len(parts) >= 2:
+        slug, job_id = parts[0], parts[1].removesuffix("/application")
+        api_url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
+        resp = requests.get(api_url, headers={"User-Agent": _USER_AGENT}, timeout=_REQUEST_TIMEOUT)
+        if resp.ok:
+            for item in resp.json().get("jobs", []):
+                item_id = str(item.get("id", ""))
+                item_url = str(item.get("jobUrl") or "")
+                if item_id == job_id or item_url.rstrip("/").endswith(f"/{job_id}"):
+                    loc = item.get("location", "") or ("Remote" if item.get("isRemote") else "")
+                    desc = _strip_html(
+                        item.get("descriptionHtml", "") or item.get("descriptionPlain", "")
+                    )
+                    return RawJob(
+                        title=item.get("title", ""),
+                        company=slug.replace("-", " ").title(),
+                        location=loc,
+                        salary=None,
+                        description=desc or item.get("title", ""),
+                        apply_url=item_url or url,
+                        platform="ashby",
+                        external_id=f"ashby-{slug}-{item_id or job_id}",
+                        posted_at=item.get("publishedAt"),
+                    )
 
     # Generic accessible web page (no anti-bot bypass)
     resp = requests.get(url, headers={"User-Agent": _USER_AGENT}, timeout=_REQUEST_TIMEOUT)
@@ -264,6 +323,63 @@ def fetch_job_from_url(url: str) -> RawJob:
         external_id=ext_id,
         posted_at=None,
     )
+
+
+def fetch_public_ats_questions(url: str) -> list[dict[str, Any]]:
+    """Fetch public structured application form questions when exposed over ATS JSON."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    parts = [p for p in parsed.path.split("/") if p]
+    fields: list[dict[str, Any]] = []
+
+    try:
+        gh_jid = (parse_qs(parsed.query).get("gh_jid") or [""])[0].strip()
+        if ("greenhouse.io" in host and parts) or gh_jid:
+            if "greenhouse.io" in host and parts:
+                slug = parts[0]
+                job_id = parts[2] if len(parts) >= 3 and parts[1] == "jobs" else gh_jid
+            else:
+                slug = host.removeprefix("www.").removeprefix("careers.").removeprefix("jobs.").split(".")[0]
+                job_id = gh_jid
+            if slug and job_id:
+                api_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}?questions=true"
+                resp = requests.get(api_url, headers={"User-Agent": _USER_AGENT}, timeout=_REQUEST_TIMEOUT)
+                if resp.ok:
+                    for q in resp.json().get("questions", []):
+                        label = str(q.get("label") or "").strip()
+                        required = bool(q.get("required", False))
+                        sub_fields = q.get("fields") or []
+                        first = sub_fields[0] if sub_fields and isinstance(sub_fields[0], dict) else {}
+                        raw_type = str(first.get("type") or "input_text")
+                        opts = [
+                            str(v.get("label") or v.get("value") or "")
+                            for v in (first.get("values") or [])
+                            if isinstance(v, dict)
+                        ]
+                        ftype = "select" if opts else ("file" if "file" in raw_type else "text")
+                        fields.append({
+                            "name": str(first.get("name") or label or f"q_{len(fields) + 1}"),
+                            "label": label,
+                            "type": ftype,
+                            "required": required,
+                            "options": [o for o in opts if o],
+                        })
+                    return fields
+
+        if "lever.co" in host and len(parts) >= 2:
+            # Standard Lever application form baseline when JSON posting loads
+            return [
+                {"name": "name", "label": "Full name", "type": "text", "required": True, "options": []},
+                {"name": "email", "label": "Email", "type": "email", "required": True, "options": []},
+                {"name": "phone", "label": "Phone", "type": "text", "required": False, "options": []},
+                {"name": "urls[LinkedIn]", "label": "LinkedIn URL", "type": "url", "required": False, "options": []},
+                {"name": "urls[GitHub]", "label": "GitHub / Portfolio URL", "type": "url", "required": False, "options": []},
+                {"name": "comments", "label": "Additional information", "type": "textarea", "required": False, "options": []},
+            ]
+    except Exception as exc:
+        logger.debug("fetch_public_ats_questions skipped for %s: %s", url, exc)
+
+    return fields
 
 
 class WebATSSearcher(BaseSearcher):

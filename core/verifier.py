@@ -6,7 +6,14 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any, Protocol, runtime_checkable
 
-from core.ats_validation import PDFInput, validate_pdf_ats_readability
+from core.ats_validation import (
+    PDFInput,
+    lint_human_voice,
+    validate_cover_letter_format,
+    validate_pdf_ats_readability,
+    validate_resume_format,
+    validate_typography_and_dates,
+)
 from core.contracts import (
     ATSExtractionReport,
     FormAnswerDraft,
@@ -76,7 +83,12 @@ _GRAD_PHRASE_RE = re.compile(
     r"(?:[A-Za-z]+\s+)?((?:19|20)\d{2})\b",
     re.IGNORECASE,
 )
-_DATE_RANGE_RE = re.compile(r"\b(?:19|20)\d{2}\s*[-–—to]+\s*((?:19|20)\d{2}|present|current)\b", re.IGNORECASE)
+_DATE_RANGE_RE = re.compile(
+    r"\b(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+)?(?:19|20)\d{2}\s*"
+    r"(?:-|–|—|\bto\b)\s*"
+    r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+)?((?:19|20)\d{2}|present|current)\b",
+    re.IGNORECASE,
+)
 
 _AMBIGUOUS_LOWERCASE_TECHS: frozenset[str] = frozenset({"go", "rest", "r"})
 _EXTRA_TECH_ALIASES: dict[str, str] = {
@@ -381,6 +393,13 @@ def _clean_text_for_metrics(text: str, extra_phone: str = "") -> str:
     cleaned = _COMMON_TECH_IDENTIFIERS_RE.sub(" ", cleaned)
     cleaned = re.sub(
         r"\b\d+[-\s]*(?:days?|weeks?|months?)\s+notice(?:\s+period)?\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+        r"Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+\d{4}\b",
         " ",
         cleaned,
         flags=re.IGNORECASE,
@@ -731,6 +750,7 @@ def _check_technologies(
             for tech in fact.technologies:
                 if tech.strip():
                     verified_techs.add(_normalize_tech(tech))
+                    verified_techs.update(_extract_technologies(tech, strict_prose=False))
         for claim in fact.claims:
             if claim.verified:
                 for tech in _extract_technologies(claim.text, strict_prose=False):
@@ -810,14 +830,19 @@ def _check_education_consistency(
     # Collect graduation years from resume education section and explicit phrases
     resume_grad_years: set[str] = set()
     if edu_section:
-        for m in _GRAD_PHRASE_RE.finditer(edu_section):
+        edu_lines = [ln for ln in edu_section.splitlines() if ln.strip()]
+        primary_edu = "\n".join(
+            ln for ln in edu_lines if not re.search(r"\b(?:exchange|visiting|study abroad)\b", ln, re.I)
+        )
+        scan_edu = primary_edu or edu_section
+        for m in _GRAD_PHRASE_RE.finditer(scan_edu):
             resume_grad_years.add(m.group(1))
-        for m in _DATE_RANGE_RE.finditer(edu_section):
+        for m in _DATE_RANGE_RE.finditer(scan_edu):
             end_tok = m.group(1)
             if _YEAR_RE.fullmatch(end_tok):
                 resume_grad_years.add(end_tok)
         if not resume_grad_years:
-            for m in _YEAR_RE.finditer(edu_section):
+            for m in _YEAR_RE.finditer(scan_edu):
                 resume_grad_years.add(m.group(1))
     for m in _GRAD_PHRASE_RE.finditer(bundle.resume_markdown):
         resume_grad_years.add(m.group(1))
@@ -1438,6 +1463,15 @@ def verify_application_package(
                     detail="; ".join(cl_ats.warnings),
                 )
             )
+
+    issues.extend(
+        validate_resume_format(coerced_bundle.resume_markdown, ats_report=ats_report)
+    )
+    issues.extend(validate_typography_and_dates(coerced_bundle.resume_markdown, doc_label="Resume"))
+    issues.extend(lint_human_voice(coerced_bundle.resume_markdown, doc_type="resume"))
+    issues.extend(validate_cover_letter_format(coerced_bundle.cover_letter_text))
+    issues.extend(validate_typography_and_dates(coerced_bundle.cover_letter_text, doc_label="Cover letter"))
+    issues.extend(lint_human_voice(coerced_bundle.cover_letter_text, doc_type="cover_letter"))
 
     deterministic_passed = not any(issue.severity == "error" for issue in issues)
 

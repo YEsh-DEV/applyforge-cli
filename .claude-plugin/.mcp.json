@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "applyforge": {
+      "command": "applyforge-mcp",
+      "args": []
+    }
+  }
+}

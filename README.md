@@ -1,229 +1,252 @@
-# ApplyForge (`applyforge-cli`)
+# ApplyForge (`applyforge`)
 
-**CLI-first, human-supervised job application assistant with evidence-backed LaTeX/PDF tailoring, deterministic verification, and MCP tool integration.**
+**Local-first, CLI-native, and Agent-Skill-ready job application toolkit with evidence-backed LaTeX/PDF tailoring, deterministic verification, isolated browser inspection, and STDIO MCP integration.**
 
-ApplyForge separates AI reasoning (via your CLI coding agent or optional NVIDIA NIM / Gemini API fallback) from deterministic Python safety controls, SQLite state tracking, and SHA-256 approval gates. Everything runs locally on your machine.
+ApplyForge keeps **you and your coding agent (Claude Code, Codex CLI, OpenCode, or Antigravity)** as the reasoning orchestrator while enforcing all security boundaries, portal policies, claim provenance checks, and SHA-256 human approvals in deterministic Python code. Everything stays local on your machine.
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
-[![MCP Tools](https://img.shields.io/badge/MCP-17%20tools-0ea5e9.svg)](#mcp-server-integration)
+[![MCP STDIO](https://img.shields.io/badge/MCP-17%20STDIO%20tools-0ea5e9.svg)](#mcp-server-integration)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
-## Key Capabilities
+## What ApplyForge Does & Who It Is For
 
-- **CLI & MCP Brain-First Workflow** — Use `autoapply` CLI commands or `autoapply-mcp` (17 STDIO tools) directly from your coding agent (`analyze -> score -> research -> prepare -> verify -> form -> review -> apply`).
-- **Evidence-Backed Fact Bank (`PROVENANCE`)** — Resumes bind bullets to verified `FACT_ID` / `CLAIM_ID` entries (`profile/facts/*.yaml`), preventing fabricated metrics, skills, or experience.
-- **Two-Stage Fit Gate & Dedup** — Evaluates mandatory requirements (distinguishing unknown from confirmed failures), scores weighted fit (`0.30K + 0.25P + 0.20E + 0.15R + 0.10L`), detects duplicate requisitions, and surfaces non-fatal scam/ghost-job warnings.
-- **Source-Tiered Company Research** — Separates `official`, `independent`, `employee_opinion`, and `unverified` sources while filtering navigation chrome and isolating untrusted page content.
-- **Deterministic Offline Verifier & ATS PDF Check** — Validates claims, technologies, graduation dates, and extracted PDF readability (`PyPDF2`) offline without requiring external LLM calls.
-- **Canonical Form Schema & Manual Handoff** — Extracts form fields, auto-fills only safe verified profile/memory values (`first_name`, `last_name`, `email`, etc.), flags sensitive/unknown fields for confirmation, and quarantines prompt injections or forbidden ID/secret requests.
-- **LaTeX & ReportLab PDF Pipeline** — Renders tailored `.tex` sources via Jinja2 templates and compiles via `pdflatex` when installed, falling back cleanly to ReportLab PDFs.
-- **Multi-Provider LLM Fallback** — Supports NVIDIA NIM (with `NVIDIA_MODEL` env override and active model fallback), Google Gemini, Anthropic, OpenAI, and DeepSeek with secret redaction across logs and errors.
+ApplyForge is built for **students, engineers, and technical job seekers** who work in AI coding CLIs and want structured, honest, repeatable application preparation without surrendering control to blind auto-apply bots:
 
-## Quick Start (CLI & `uv`)
+- **No fabricated claims:** Tailored resumes only cite verified entries from your local evidence-backed Fact Bank (`profile/facts/*.yaml`).
+- **No stealth or ToS evasion:** Zero stealth flags, CAPTCHA solving, fingerprint spoofing, or proxy rotation. Blocked/restricted portals hand back cleanly to you.
+- **No secret leakage:** Candidate profiles, fact banks, answer memory, SQLite databases, `.env` keys, and generated PDFs remain strictly local and gitignored.
 
-**Prerequisites:** Python 3.11+, [`uv`](https://docs.astral.sh/uv/), and Chromium (optional `pdflatex` or TinyTeX for native LaTeX compilation; ReportLab fallback works out of the box).
+---
+
+## Key Features
+
+- **CLI + Agent Skills + STDIO MCP:** Run `applyforge` directly from the terminal, connect `applyforge-mcp` (17 typed tools) via STDIO, or install canonical Open Skills (`skills/applyforge/`) for Claude Code, Codex CLI, and OpenCode via `applyforge install-skills`. Legacy `autoapply` and `autoapply-mcp` command aliases remain supported.
+- **Two-Stage Fit Gate & Deduplication:** Checks mandatory eligibility (distinguishing unknown vs. confirmed failure), computes weighted fit (`0.30K + 0.25P + 0.20E + 0.15R + 0.10L`), deduplicates exact requisition IDs and fuzzy descriptions, and flags non-fatal scam/ghost-job indicators.
+- **Evidence-Backed LaTeX & ReportLab PDF Pipeline:** Maps tailored bullets to `FACT_ID` / `CLAIM_ID` provenance bundles, renders Jinja2 `.tex` packages (`classic`, `modern`, `academic`, `minimal`), compiles via `pdflatex` when installed, and falls back to ReportLab PDFs offline.
+- **Deterministic Offline Verifier (`verify`):** Audits claims, metrics, technologies, graduation dates, and extracted `PyPDF2` PDF readability without requiring an external LLM API key.
+- **Source-Tiered Company Research (`research`):** Labels facts as `official`, `independent`, `employee_opinion`, or `unverified` and drafts referral notes without auto-sending.
+- **Canonical Form Classification & Answer Memory (`form`):** Maps fields semantically, isolates prompt injections and forbidden credential/government-ID fields, reuses approved answers, and always pauses on unknown or sensitive questions (`work_authorization`, `visa_sponsorship`, compensation).
+- **Configurable Non-Stealth Browser Engine:** Supports Playwright-managed `chromium` (default), optional `chrome`, and optional `brave` using dedicated ApplyForge-owned browser profiles (`~/.autoapply/browser_profile/`), never attaching to your personal browser profile.
+- **Fail-Closed State Machine & SHA-256 Approvals:** Tracks every step in SQLite WAL events and binds approved PDFs, cover letters, and form answers to a single-use `snapshot_sha256`.
+
+---
+
+## Architecture Overview
+
+```text
++-----------------------------------------------------------------------+
+|  AI Coding Agents (Claude Code · Codex CLI · OpenCode · Antigravity)  |
+|  Canonical Skill: skills/applyforge/SKILL.md (+ references/*.md)      |
++-----------------------------+-----------------------------------------+
+                              | STDIO MCP / CLI
+          +-------------------+-------------------+
+          v                                       v
+  +---------------+                       +---------------+
+  |  applyforge   |  (thin adapters)      | applyforge-mcp|
+  |   (cli.py)    |                       |(mcp_server.py)|
+  +-------+-------+                       +-------+-------+
+          +-------------------+-------------------+
+                              v
++-----------------------------------------------------------------------+
+|                ApplyForge Core (core/workflow.py)                     |
+|  fit_gate · dedup · scam_detector · fact_bank · claim_provenance      |
+|  verifier · ats_validation · researcher · form_schema · answer_memory |
+|  policy · state_machine · approval · submission_controller · guard    |
++-------+-------------------------+-------------------------+-----------+
+        |                         |                         |
+        v                         v                         v
++---------------+         +---------------+         +-------------------+
+| db/database.py|         | bot/browser.py|         |providers/ & llm/  |
+| SQLite WAL    |         | Chromium /    |         | Manual handoff &  |
+| local storage |         | Chrome /Brave |         | optional APIs     |
++---------------+         +---------------+         +-------------------+
+```
+
+**Application State Machine:**
+
+```text
+NEW -> ANALYZED -> FIT_APPROVED -> DOCUMENTS_GENERATED -> DOCUMENTS_VERIFIED
+  -> HUMAN_REVIEW -> APPLICATION_READY -> HUMAN_SUBMISSION_APPROVAL
+  -> SUBMISSION_ATTEMPTED -> CONFIRMED / UNKNOWN / FAILED
+```
+
+---
+
+## Installation
+
+### 1. CLI Installation (Linux, macOS, Windows)
+
+Requires Python **3.11+** and [`uv`](https://docs.astral.sh/uv/) (recommended) or `venv` + `pip`.
 
 ```bash
-# 1. Clone and install into .venv
 git clone https://github.com/YEsh-DEV/applyforge-cli.git
 cd applyforge-cli
-uv venv .venv && source .venv/bin/activate
+
+# Minimal CLI + MCP runtime
+uv venv .venv
+source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
+uv pip install -e .
+
+# With Playwright browser inspection support
+uv pip install -e ".[browser]"
+python -m playwright install chromium
+
+# Contributor setup (tests, ruff, mypy)
 uv pip install -e ".[dev]"
+```
 
-# 2. Configure optional local environment secrets (.env is auto-loaded by CLI)
+Once installed, both `applyforge` / `applyforge-mcp` and legacy aliases `autoapply` / `autoapply-mcp` are available on your venv `PATH`. See [docs/DISTRIBUTION_GUIDE.md](docs/DISTRIBUTION_GUIDE.md) for OS-specific steps (Linux, macOS, Windows) and wheel/pipx/uv tool preparation.
+
+### 2. First-Time User Setup
+
+All personal data stays local and gitignored:
+
+```bash
+# Optional fallback LLM keys (.env is auto-loaded by the CLI without overriding shell vars)
 cp .env.example .env
-# Edit .env locally to add NVIDIA_API_KEY, optional NVIDIA_MODEL, or GEMINI_API_KEY
 
-# 3. Copy candidate profile & fact-bank templates (never committed to Git)
+# Copy local candidate schemas (never commit populated personal files)
 cp profile/profile.example.yaml profile/profile.yaml
 cp profile/answer-memory.example.yaml profile/answer-memory.yaml
 cp profile/facts/projects.example.yaml profile/facts/projects.yaml
+cp profile/facts/experience.example.yaml profile/facts/experience.yaml
+cp profile/facts/education.example.yaml profile/facts/education.yaml
+cp profile/facts/skills.example.yaml profile/facts/skills.yaml
+cp profile/facts/achievements.example.yaml profile/facts/achievements.yaml
 
-# 4. Initialize runtime config and verify environment health
-.venv/bin/autoapply init
-.venv/bin/autoapply doctor
+# Initialize config and verify CLI, LaTeX/ReportLab, browser engines, and DB
+applyforge init
+applyforge doctor
 ```
 
-### End-to-End CLI Pipeline
+### 3. MCP Server Integration (`applyforge-mcp`)
+
+Run `applyforge-mcp` over **local STDIO** (17 scoped, typed tools; no network listener required). Detailed client snippets for **Claude Code**, **Codex CLI**, and **OpenCode** are documented in [docs/DISTRIBUTION_GUIDE.md](docs/DISTRIBUTION_GUIDE.md).
+
+<details>
+<summary>Example MCP configuration (STDIO)</summary>
+
+```json
+{
+  "mcpServers": {
+    "applyforge": {
+      "command": "/path/to/applyforge-cli/.venv/bin/applyforge-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+</details>
+
+### 4. Agent Skills Installation
+
+ApplyForge ships one canonical skill source under [skills/applyforge/SKILL.md](skills/applyforge/SKILL.md) with 13 progressive-disclosure references under `skills/applyforge/references/`, plus a Claude Code plugin manifest under [.claude-plugin/](.claude-plugin/plugin.json).
 
 ```bash
-# 1. Analyze URL (liveness, portal policy, dedup, scam signals) -> ANALYZED
-.venv/bin/autoapply analyze --url "https://boards.greenhouse.io/company/jobs/123" --title "Backend Intern" --company "Company"
+# Install canonical skill to project (.agents/, .claude/, .opencode/) or --scope user
+applyforge install-skills --target all --scope project
+```
 
-# 2. Score eligibility & weighted fit -> FIT_APPROVED
-.venv/bin/autoapply score --job-id 1
+See [docs/AGENT_SKILLS_GUIDE.md](docs/AGENT_SKILLS_GUIDE.md) for Codex CLI, Claude Code, and OpenCode integration details and non-interactive discovery notes.
 
-# 3. Run source-tiered company research
-.venv/bin/autoapply research --company "Company" --domain "company.com" --fetch-live
+---
 
-# 4. Render LaTeX/PDF resume & cover letter with Claim-ID provenance -> DOCUMENTS_GENERATED
-.venv/bin/autoapply prepare --job-id 1 --resume-md tailored.md --cover-letter-file cover.txt
+## Browser Configuration
 
-# 5. Run deterministic verifier + PDF ATS extraction check -> DOCUMENTS_VERIFIED
-.venv/bin/autoapply verify --job-id 1 --resume-md tailored.md
+ApplyForge uses non-stealth Playwright contexts with isolated profiles under `~/.autoapply/browser_profile/` (or `APPLYFORGE_DATA_DIR/browser_profile/`):
 
-# 6. Inspect extracted form controls & classify sensitive/unknown answers
-.venv/bin/autoapply form --job-id 1 --fields-json fields.json
+```bash
+APPLYFORGE_BROWSER=chromium              # chromium (default) | chrome | brave
+APPLYFORGE_BROWSER_EXECUTABLE=           # optional explicit binary override
+APPLYFORGE_BROWSER_HEADLESS=false        # visible by default for review/watch
+APPLYFORGE_BROWSER_PROFILE=              # optional isolated ApplyForge directory
+```
 
-# 7. Record explicit SHA-256 human approval -> HUMAN_SUBMISSION_APPROVAL
-.venv/bin/autoapply review --job-id 1 --answers-json approved_answers.json --approve
+- Attempting to point `APPLYFORGE_BROWSER_PROFILE` at everyday user Chrome, Chromium, Brave, or Firefox profiles raises a `ValueError` safety error.
+- Changing browser engine never relaxes `ApplicationPolicy` (`PREPARE_ONLY`, `NO_AUTOMATED_APPLY`, `MANUAL_HANDOFF`, `STOP`).
+- Full engine options, cross-platform discovery, Brave Shields notes, and local benchmarks are in [docs/BROWSER_CONFIGURATION.md](docs/BROWSER_CONFIGURATION.md).
 
-# 8. Inspect tracked statuses and workflow states
-.venv/bin/autoapply history
+---
+
+## Core CLI Pipeline
+
+```bash
+applyforge analyze --url "https://boards.greenhouse.io/company/jobs/123" --title "Backend Intern" --company "Company"
+applyforge score --job-id 1
+applyforge research --company "Company" --domain "company.com" --fetch-live
+applyforge prepare --job-id 1 --resume-md tailored.md --cover-letter-file cover.txt
+applyforge verify --job-id 1 --resume-md tailored.md
+applyforge form --job-id 1 --fields-json fields.json
+applyforge review --job-id 1 --answers-json approved_answers.json --approve
+applyforge history
 ```
 
 ---
 
-## Architecture & Workflow State Machine
+## Portal Limitations, Supported & Unsupported Workflows
 
-```text
-NEW ─▶ ANALYZED ─▶ FIT_APPROVED ─▶ DOCUMENTS_GENERATED ─▶ DOCUMENTS_VERIFIED
-                                                                  │
- CONFIRMED / UNKNOWN / FAILED ◀─ SUBMISSION_ATTEMPTED ◀─ HUMAN_SUBMISSION_APPROVAL ◀─ APPLICATION_READY ◀─ HUMAN_REVIEW
-```
+| Portal / Action | Policy Enforcement | Behavior |
+|---|---|---|
+| **LinkedIn / Naukri** | `PREPARE_ONLY` | Job analysis, FactBank tailoring, LaTeX/PDF, and answer drafts; candidate applies manually |
+| **Indeed** | `NO_AUTOMATED_APPLY` | Third-party automated Apply blocked; manual application only |
+| **Company Career Pages** | `MANUAL_HANDOFF` until verified | Policy check + `site_terms_verified=True` + SHA-256 `review --approve` required |
+| **CAPTCHA / MFA / OAuth** | `HUMAN_HANDOFF` | Pauses immediately for user completion in visible browser |
+| **WAF / Cloudflare / HTTP 403** | `STOP` | Stops browser automation; no stealth or proxy bypass |
 
-`ApplyForge Core` (`core/`, `db/`, `providers/`) contains all policy, verification, provenance, and persistence logic independently of any LLM vendor or UI. `cli.py` and `mcp_server.py` act strictly as thin adapters calling the shared `core/workflow.py` orchestrator.
-
-## MCP Server Integration (`autoapply-mcp`)
-
-Run `.venv/bin/autoapply-mcp` over STDIO to expose 17 scoped, typed tools directly to Claude Code / Antigravity:
-
-| Category | MCP Tools |
-|---|---|
-| **Discovery & Research** | `job_get_context`, `job_check_policy`, `job_search_public_ats`, `job_fetch_url`, `job_check_liveness`, `job_research` |
-| **Workflow Lifecycle** | `job_analyze`, `job_score`, `job_prepare`, `job_verify`, `job_form`, `job_review` |
-| **Documents & Tracking** | `job_render_latex_package`, `job_tailor_with_api`, `job_answer_question`, `job_track_application`, `job_list_applications` |
+**Supported now:** local CLI (`applyforge`), local STDIO MCP (`applyforge-mcp`), portable Agent Skills, local SQLite WAL history, offline verification, LaTeX/ReportLab generation.  
+**Not supported / out of scope:** unattended background mass auto-apply, CAPTCHA/anti-bot evasion, cloud storage, or multi-tenant remote hosting. (See [docs/DISTRIBUTION_GUIDE.md](docs/DISTRIBUTION_GUIDE.md) for the future local review dashboard architecture note and mandatory requirements before any remote MCP hosting.)
 
 ---
 
-## Security & Portal Policy Guarantees
+## Security & Privacy Model
 
-- **LinkedIn & Naukri (`PREPARE_ONLY`):** Never auto-submitted; documents and answers are prepared for manual user submission.
-- **Indeed (`NO_AUTOMATED_APPLY`):** Third-party automated Apply rejected.
-- **Company Career Pages (`Greenhouse`, `Lever`, `Ashby`, `Workday`, etc.):** Default to `MANUAL_HANDOFF` until `site_terms_verified=True` and explicit approval are provided.
-- **Security Challenges (`HUMAN_HANDOFF` / `STOP`):** CAPTCHA, MFA, Google OAuth, and WAF/HTTP 403 immediately hand off or stop—no CAPTCHA solving, stealth plugins, fingerprint spoofing, or proxy evasion.
-- **Fail-Closed Verification & Single-Use Approvals:** `core/submission_controller.py` verifies persisted `verification_reports` (with `resume_sha256` & freshness), binds PDF/cover letter/`--answers-json` digests into `snapshot_sha256`, consumes snapshots single-use, records uncertain submit crashes as `UNKNOWN`, and restricts `BaseApplier.apply()` via `ContextVar` capability (`authorized_submission_context`).
-- **Prompt Injection & Secret Guards:** External job descriptions, web pages, and form labels are wrapped in `<untrusted_data executable="false">`, forbidden credentials/IDs are blocked from YAML/JSON/DB, and secrets/PII are masked by `RedactingFilter`.
+- **Truth-in-claims:** FactBank claims require `verified: true` and non-empty provenance evidence; `core/verifier.py` blocks unverified technologies, invented metrics, or timeline mismatches offline.
+- **Secret & PII hygiene:** Passwords, cookies, API keys, and government IDs (`ssn`, `aadhaar`, `pan`, `passport`, etc.) are rejected from YAML/DB schemas (`core/schemas.py`), masked in logs (`RedactingFilter`), and never bundled into wheels or sdists.
+- **Prompt injection defense:** External JDs, HTML pages, and form labels are wrapped as untrusted data and filtered by `core/security_guard.py`.
+- **Single-use submission snapshots:** `core/submission_controller.py` re-verifies persisted reports, checks exact `snapshot_sha256` over PDF/cover letter/answers, preserves uncertain crashes as `UNKNOWN`, and protects `BaseApplier.apply()` via `ContextVar` capability checks.
 
 ---
-
-## Configuration & LLM Providers
-
-All settings are stored locally (`~/.autoapply/config.json`) alongside gitignored `.env` / OS Keyring secrets:
-
-| Setting | Description |
-|---------|-------------|
-| **Primary / Fallback LLMs** | Supports `nvidia` (default `qwen/qwen4-35b-a3b` + fallback chain), `google` (Gemini), `anthropic`, `openai`, `deepseek` |
-| **Environment Overrides** | `NVIDIA_API_KEY`, `NVIDIA_MODEL`, `GEMINI_API_KEY` (CLI auto-loads local `.env` without overriding shell vars) |
-| **Fit Gate Minimum** | Configurable `minimum_fit_score` (`strong_match >= 85`, `worth_considering >= 70`, `weak_match >= 50`, `skip < 50`) |
-| **Profile & Fact Bank** | Candidate identity (`profile/profile.yaml`), verified claims (`profile/facts/*.yaml`), approved answers (`profile/answer-memory.yaml`) |
-
-## Project Structure
-
-```text
-applyforge-cli/
-├── AGENTS.md                 # CLI-first AI agent workspace runbook
-├── DATA_CONTRACT.md          # System-layer vs gitignored user-layer contract
-├── cli.py                    # Thin CLI adapter (autoapply)
-├── mcp_server.py             # Thin STDIO MCP server (autoapply-mcp, 17 tools)
-├── config/settings.py        # Pydantic v2 config & local .env loader
-├── core/
-│   ├── workflow.py           # Unified orchestrator shared by CLI & MCP
-│   ├── policy.py             # Portal policy engine (PREPARE_ONLY / MANUAL_HANDOFF / STOP)
-│   ├── approval.py           # Immutable SHA-256 ApprovalSnapshot creation & validation
-│   ├── state_machine.py      # Strict lifecycle state machine + application_events audit
-│   ├── submission_controller.py # Fail-closed verification & ContextVar capability boundary
-│   ├── security_guard.py     # Secret blocklist, PII/key log redaction, untrusted isolation
-│   ├── fit_gate.py           # Two-stage eligibility & weighted fit scoring
-│   ├── dedup.py              # Exact requisition/ATS ID & fuzzy JD deduplication
-│   ├── scam_detector.py      # Non-fatal fraud & ghost-job signal classification
-│   ├── fact_bank.py          # Evidence-backed FACT_ID retrieval & provenance
-│   ├── claim_provenance.py   # Bullet-to-FACT_ID mapping & reproducible metadata
-│   ├── verifier.py           # Offline deterministic package & consistency verifier
-│   ├── ats_validation.py     # PDF readability & text-extraction ATS checks
-│   ├── researcher.py         # Source-tiered company research + draft-only referrals
-│   ├── form_schema.py        # Canonical form classifier & prompt-injection quarantine
-│   ├── answer_memory.py      # Previously approved answer retrieval
-│   ├── ai_engine.py          # Optional multi-provider LLM fallback (NVIDIA NIM + Gemini)
-│   └── latex_compiler.py     # Jinja2 LaTeX rendering + ReportLab PDF fallback
-├── providers/
-│   └── manual_handoff.py     # First-class manual-handoff provider
-├── db/
-│   ├── database.py           # Transactional SQLite WAL store & migrations
-│   └── models.py             # Typed persistence models
-├── profile/                  # Example templates committed; real profile YAML gitignored
-├── bot/                      # Playwright drivers (apply gated by capability context)
-├── docs/                     # Architecture, integration & readiness reports
-└── tests/                    # Comprehensive unit, security, E2E & integration suites
-```
 
 ## Documentation
 
-| Guide | Description |
+| Document | Scope |
 |---|---|
-| [Architecture](docs/ARCHITECTURE.md) | 4-layer separation, deterministic gates & MCP transport boundary |
-| [Data Contract](DATA_CONTRACT.md) | System-layer vs gitignored user-layer privacy rules |
-| [Integration Report](docs/ACCELERATED_INTEGRATION_REPORT.md) | Phases 1–5 sprint integration details |
-| [Readiness Audit Report](docs/READINESS_AUDIT_REPORT.md) | Security hardening, live NVIDIA/Chromium checks & verified limitations |
-| [Agent Runbook](AGENTS.md) | CLI-first workflow rules for Antigravity / coding agents |
-| [Changelog](CHANGELOG.md) | Release history |
+| [Distribution Guide](docs/DISTRIBUTION_GUIDE.md) | Linux/macOS/Windows install, extras, clean wheel build, MCP clients, future dashboard/remote note |
+| [Agent Skills Guide](docs/AGENT_SKILLS_GUIDE.md) | Canonical `skills/applyforge/`, installer, `.claude-plugin/`, Codex/Claude/OpenCode workflows |
+| [Browser Configuration](docs/BROWSER_CONFIGURATION.md) | Chromium/Chrome/Brave engines, profile isolation, Brave Shields note, local benchmarks |
+| [Architecture](docs/ARCHITECTURE.md) | Core/CLI/MCP boundaries, state machine, deterministic gates |
+| [Data Contract](DATA_CONTRACT.md) | System templates vs. gitignored candidate profile/facts/artifacts |
+| [Public Release Readiness](docs/PUBLIC_RELEASE_READINESS.md) | Release sprint verification, test counts, benchmarks, tested CLIs, remaining limits |
+| [Readiness Audit Report](docs/READINESS_AUDIT_REPORT.md) | Deep security boundary hardening & parent regression audit |
 
-## Your Data (Local-Only)
+---
 
-Personal profiles, fact banks, answer memory, `.env` keys, SQLite tracking DBs, and generated PDFs stay local and gitignored (`.gitignore`):
+## Troubleshooting
 
-```text
-~/.autoapply/ (or local profile/)
-├── autoapply.db              # Applications, events, SHA-256 snapshots, verification, research
-├── profile/
-│   ├── profile.yaml          # Candidate identity & target preferences (no passwords/gov IDs)
-│   ├── answer-memory.yaml    # Approved reusable form answers
-│   ├── facts/*.yaml          # Evidence-backed education, experience, projects, skills, achievements
-│   ├── resumes/              # Generated .md, .tex, .pdf, and .bundle.json sidecars
-│   └── cover_letters/        # Tailored cover letters
-└── browser_profile/          # Dedicated local Playwright browser session
-```
+- **Missing Playwright browser:** Run `applyforge doctor` to inspect detected engines, or install Playwright Chromium (`python -m playwright install chromium`) or switch `APPLYFORGE_BROWSER=chrome`.
+- **No `pdflatex` binary:** `applyforge doctor` reports `FALLBACK`; `.tex` sources are still generated and compiled cleanly via ReportLab PDF.
+- **HTTP 403 / CAPTCHA / login gate on portal:** ApplyForge intentionally stops or hands off to you—open the URL manually or paste the JD text instead of bypassing portal protections.
+- **Skill missing in CLI agent:** Run `applyforge install-skills --target all --scope project` (or `--scope user`) and restart/reload your coding CLI session.
 
-## Testing & Verification
-
-Run the critical Phases 1–5, security, workflow, E2E browser, and bot suites:
-
-```bash
-.venv/bin/ruff check core/ db/ providers/ cli.py mcp_server.py
-.venv/bin/mypy config/settings.py core/ bot/apply/base.py db/database.py db/models.py providers/ cli.py mcp_server.py
-.venv/bin/pytest -q tests/test_security_reliability_audit.py tests/test_nvidia_and_mcp_hardening.py tests/test_e2e_browser_form_smoke.py tests/test_phase1_foundation.py tests/test_workflow_integration.py tests/test_job_intelligence.py tests/test_fact_bank_provenance.py tests/test_verifier_quality.py tests/test_research_and_forms.py tests/test_bot_coverage.py tests/test_bot_loop.py
-```
-
-See [READINESS_AUDIT_REPORT.md](docs/READINESS_AUDIT_REPORT.md) for current verification details and host limitations (for example, `pdflatex` binary availability vs. ReportLab PDF fallback).
-
-## Tech Stack
-
-| Layer | Technology |
-|---|---|
-| CLI & MCP Adapters | Click, Rich (`cli.py`), Official MCP Python SDK STDIO (`mcp_server.py`) |
-| Core Engine & Schemas | Python 3.11+, Pydantic v2 |
-| Persistence | SQLite WAL (`db/database.py`) with transactional schema migrations |
-| Browser Inspection | Playwright (headless/visible Chromium; no stealth or CAPTCHA bypass) |
-| LLM Integration | Multi-provider (`nvidia` NIM, `google` Gemini, `anthropic`, `openai`, `deepseek`) |
-| Documents | Jinja2 LaTeX templates, `pdflatex` when installed + ReportLab fallback, `PyPDF2` extraction checks |
-| Quality Gates | `pytest`, `ruff`, `mypy` |
-
-## Safety & Usage Disclaimer
-
-> - **Supervised use only:** ApplyForge is built as a local preparation and human-supervised workflow assistant.
-> - **Respect platform policies:** LinkedIn and Naukri are locked to `PREPARE_ONLY`, Indeed disallows third-party automated Apply (`NO_AUTOMATED_APPLY`), and CAPTCHAs/MFA/OAuth/WAF walls trigger immediate human handoff (`HUMAN_HANDOFF` / `STOP`).
-> - You remain solely responsible for reviewing tailored resumes, form answers, and employer terms before submitting any application.
+---
 
 ## Contributing
 
-1. Fork or clone the repo (`YEsh-DEV/applyforge-cli`)
-2. Create a feature branch (`git checkout -b feat/my-change`)
-3. Make surgical changes and add tests
-4. Run `.venv/bin/ruff check`, `.venv/bin/mypy`, and `.venv/bin/pytest` to verify
-5. Open a pull request against `master`
+1. Clone `YEsh-DEV/applyforge-cli` and create a feature branch (`git checkout -b feat/my-change`).
+2. Keep personal `profile/*.yaml`, `profile/facts/*.yaml`, `.env`, and `*.db` files untracked.
+3. Run quality checks before opening a PR:
+   ```bash
+   .venv/bin/ruff check bot/ config/ core/ db/ providers/ cli.py mcp_server.py tests/
+   .venv/bin/mypy config/settings.py bot/browser.py core/ db/ providers/ cli.py mcp_server.py
+   .venv/bin/pytest -q
+   ```
 
-## License
+---
 
-MIT License. See [LICENSE](LICENSE) for details.
+## License & Attribution
+
+Released under the [MIT License](LICENSE).  
+Upstream AutoApply inspiration and MIT attribution: `Copyright (c) 2026 Abhishek Mandapmalvi` (see [LICENSE](LICENSE)). ApplyForge (`applyforge-cli`) extends the project into a CLI-native, MCP-first, security-hardened toolkit (`YEsh-DEV/applyforge-cli`).
