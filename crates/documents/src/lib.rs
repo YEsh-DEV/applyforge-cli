@@ -206,6 +206,7 @@ struct ExpCtx {
 #[derive(Debug, Clone, Serialize)]
 struct ProjCtx {
     name: String,
+    dates: String,
     bullets: Vec<String>,
 }
 
@@ -569,6 +570,7 @@ fn render_jinja_template(
         SyntaxConfig::builder()
             .block_delimiters(r"\BLOCK{", "}")
             .variable_delimiters(r"\VAR{", "}")
+            .comment_delimiters(r"\COMMENT{", "}")
             .build()?,
     );
     env.add_template("doc", &raw)?;
@@ -772,6 +774,15 @@ pub fn render_latex_package(
     let linkedin = profile
         .map(|p| p.personal.linkedin_url.as_str())
         .unwrap_or("");
+    let portfolio = profile
+        .map(|p| p.personal.portfolio_url.as_str())
+        .unwrap_or("");
+    let github = profile
+        .map(|p| p.personal.github_url.as_str())
+        .unwrap_or("");
+    let leetcode = profile
+        .map(|p| p.personal.leetcode_url.as_str())
+        .unwrap_or("");
 
     let sections = split_markdown_sections(&visible_resume_md);
     let summary_val = sections.get("summary").cloned().unwrap_or_default();
@@ -792,23 +803,51 @@ pub fn render_latex_package(
         .get("experience")
         .map(|s| parse_subsections_into_roles(s))
         .unwrap_or_default();
-    let exp_ctx = if exp_roles.is_empty() {
-        vec![]
-    } else {
-        vec![ExpCtx {
-            company: String::new(),
-            location: String::new(),
-            roles: exp_roles,
-        }]
-    };
+    let exp_ctx: Vec<ExpCtx> = exp_roles
+        .into_iter()
+        .map(|mut r| {
+            let parts: Vec<&str> = r.title.split(" — ").collect();
+            let (role_t, comp, dates) = if parts.len() >= 3 {
+                (
+                    parts[0].trim().to_owned(),
+                    parts[1].trim().to_owned(),
+                    parts[2].trim().to_owned(),
+                )
+            } else if parts.len() == 2 {
+                (
+                    parts[0].trim().to_owned(),
+                    String::new(),
+                    parts[1].trim().to_owned(),
+                )
+            } else {
+                (r.title.clone(), String::new(), r.dates.clone())
+            };
+            r.title = role_t;
+            r.dates = dates;
+            ExpCtx {
+                company: comp,
+                location: "Remote".to_owned(),
+                roles: vec![r],
+            }
+        })
+        .collect();
     let proj_ctx: Vec<ProjCtx> = sections
         .get("projects")
         .map(|s| {
             parse_subsections_into_roles(s)
                 .into_iter()
-                .map(|r| ProjCtx {
-                    name: latex_escape(&r.title),
-                    bullets: r.bullets,
+                .map(|r| {
+                    let parts: Vec<&str> = r.title.splitn(2, " — ").collect();
+                    let (pname, pdates) = if parts.len() == 2 {
+                        (parts[0].trim().to_owned(), parts[1].trim().to_owned())
+                    } else {
+                        (r.title, r.dates)
+                    };
+                    ProjCtx {
+                        name: latex_escape(&pname),
+                        dates: latex_escape(&pdates),
+                        bullets: r.bullets,
+                    }
                 })
                 .collect()
         })
@@ -834,6 +873,9 @@ pub fn render_latex_package(
                 phone => latex_escape(phone),
                 location => latex_escape(location),
                 linkedin_url => linkedin,
+                portfolio_url => portfolio,
+                github_url => github,
+                leetcode_url => leetcode,
                 summary => latex_escape(&summary_val),
                 education => edu_ctx,
                 skills => skills_vec,
@@ -900,6 +942,9 @@ pub fn render_latex_package(
                     phone => latex_escape(phone),
                     location => latex_escape(location),
                     linkedin_url => linkedin,
+                    portfolio_url => portfolio,
+                    github_url => github,
+                    leetcode_url => leetcode,
                     date => Local::now().format("%B %d, %Y").to_string(),
                     recipient_name => "Hiring Team",
                     company => latex_escape(company),

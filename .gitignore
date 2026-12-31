@@ -32,8 +32,11 @@ profile/cover_letters/
 profile/*.yaml
 !profile/*.example.yaml
 profile/*.md
+profile/*.tex
 profile/facts/*.yaml
 !profile/facts/*.example.yaml
+resume.tex
+Yeshwanth_Resume*.pdf
 applications/
 data/
 logs/
