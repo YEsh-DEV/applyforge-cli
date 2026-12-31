@@ -434,6 +434,75 @@ pub fn fetch_job_from_url(url_str: &str) -> Result<RawJob, SourceError> {
         }
     }
 
+    // Workable direct job/apply URL
+    if host.contains("workable.com") && parts.len() >= 3 && parts[1] == "j" {
+        let account = parts[0];
+        let shortcode = parts[2];
+        let api_url =
+            format!("https://apply.workable.com/api/v2/accounts/{account}/jobs/{shortcode}");
+        let resp = client.get(&api_url).send()?;
+        let status = resp.status().as_u16();
+        if matches!(status, 401 | 403 | 429) {
+            return Err(SourceError::Gated(format!(
+                "Workable returned HTTP {status}; open URL manually and pass --jd-file."
+            )));
+        }
+        let data: Value = resp.error_for_status()?.json()?;
+        let title = data
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Job Posting")
+            .to_owned();
+        let city = data
+            .pointer("/location/city")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let country = data
+            .pointer("/location/country")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let loc = match (city.is_empty(), country.is_empty()) {
+            (false, false) => format!("{city}, {country}"),
+            (false, true) => city.to_owned(),
+            (true, false) => country.to_owned(),
+            (true, true) => String::new(),
+        };
+        let sections: Vec<String> = ["description", "requirements", "benefits"]
+            .into_iter()
+            .filter_map(|k| data.get(k).and_then(Value::as_str))
+            .map(strip_html)
+            .filter(|s| !s.is_empty())
+            .collect();
+        let clean_brand = account
+            .split("-dot-")
+            .next()
+            .unwrap_or(account)
+            .replace('-', " ");
+        let mut chars = clean_brand.chars();
+        let brand_name = match chars.next() {
+            Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+            None => clean_brand,
+        };
+        return Ok(RawJob {
+            title,
+            company: brand_name,
+            location: loc,
+            salary: None,
+            description: sections.join("\n\n"),
+            apply_url: format!("https://apply.workable.com/{account}/j/{shortcode}/apply/"),
+            platform: "workable".to_owned(),
+            external_id: data
+                .get("shortcode")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| shortcode.to_owned()),
+            posted_at: data
+                .get("published")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
+    }
+
     // Generic accessible webpage (no anti-bot bypass)
     let resp = client.get(url_str).send()?;
     let status = resp.status().as_u16();

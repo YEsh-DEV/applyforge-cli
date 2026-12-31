@@ -1,6 +1,10 @@
 \documentclass[letterpaper,10pt]{article}
 
-\usepackage[T1]{fontenc}
+\ifdefined\pdfgentounicode
+  \usepackage[T1]{fontenc}
+  \input{glyphtounicode}
+  \pdfgentounicode=1
+\fi
 \usepackage{latexsym}
 \usepackage[empty]{fullpage}
 \usepackage{titlesec}
@@ -11,7 +15,6 @@
 \usepackage[english]{babel}
 \usepackage{geometry}
 \usepackage{parskip}
-\input{glyphtounicode}
 
 % Same margins and Overleaf header styling as resume template
 \geometry{top=0.5in, bottom=0.5in, left=0.5in, right=0.5in}
@@ -31,8 +34,6 @@
 \clubpenalty=10000
 \widowpenalty=10000
 \displaywidowpenalty=10000
-
-\pdfgentounicode=1
 
 \begin{document}
 

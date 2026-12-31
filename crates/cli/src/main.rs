@@ -6,7 +6,7 @@ use applyforge_documents::detect_latex_compiler;
 use applyforge_domain::{CanonicalFormField, TailoredBullet};
 use applyforge_llm::resolve_providers_from_env;
 use applyforge_profile::resolve_data_dir;
-use applyforge_sources::{SearchFilter, check_job_liveness};
+use applyforge_sources::{SearchFilter, check_job_liveness, fetch_job_from_url};
 use applyforge_store::SqliteStore;
 use applyforge_workflow::{
     GuidedApplyOptions, analyze_posting, get_application_review_bundle, get_profile_summary_safe,
@@ -687,22 +687,34 @@ fn main() -> Result<()> {
         }
         Commands::Analyze(args) => {
             let store = open_store()?;
-            let jd = args
-                .jd_file
-                .as_ref()
-                .map(fs::read_to_string)
-                .transpose()?
-                .unwrap_or_default();
+            let mut title = args.title.clone();
+            let mut company = args.company.clone();
+            let mut location = args.location.clone();
+            let mut platform = String::new();
+            let mut req_id = args.requisition_id.clone();
+            let jd = if let Some(p) = &args.jd_file {
+                fs::read_to_string(p)?
+            } else if args.url.starts_with("http") {
+                let raw = fetch_job_from_url(&args.url)?;
+                if title.is_empty() {
+                    title = raw.title;
+                }
+                if company.is_empty() {
+                    company = raw.company;
+                }
+                if location.is_empty() {
+                    location = raw.location;
+                }
+                platform = raw.platform;
+                if req_id.is_empty() {
+                    req_id = raw.external_id;
+                }
+                raw.description
+            } else {
+                String::new()
+            };
             let out = analyze_posting(
-                &store,
-                &args.url,
-                &args.title,
-                &args.company,
-                &jd,
-                &args.location,
-                "",
-                &args.requisition_id,
-                true,
+                &store, &args.url, &title, &company, &jd, &location, &platform, &req_id, true,
             )?;
             println!("{}", serde_json::to_string_pretty(&out)?);
             Ok(())

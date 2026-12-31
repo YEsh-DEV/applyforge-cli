@@ -33,11 +33,17 @@ function findExecutable(browser) {
   return undefined;
 }
 
+function canonicalFieldKey(raw) {
+  const s = (raw || '').trim();
+  if (s.startsWith('input_files_input_')) return 'input_files_resume_upload';
+  return s;
+}
+
 function canonicalFieldsHash(fields) {
   const norm = fields
     .map((f) => JSON.stringify({
-      label: (f.label || '').trim(),
-      name: (f.name || '').trim(),
+      label: canonicalFieldKey(f.label),
+      name: canonicalFieldKey(f.name),
       required: Boolean(f.required),
       type: (f.type || '').trim().toLowerCase(),
     }))
@@ -202,7 +208,10 @@ async function handleRequest(req) {
             ? uploads.cover_letter
             : uploads.resume;
           if (uploadPath && fs.existsSync(uploadPath)) {
-            const loc = page.locator(`input[type="file"][name="${field.name}"], input[type="file"][id="${field.name}"]`).first();
+            let loc = page.locator(`input[type="file"][name="${field.name}"], input[type="file"][id="${field.name}"]`).first();
+            if ((await loc.count()) === 0 && field.name.startsWith('input_files_input_')) {
+              loc = page.locator('input[type="file"]').first();
+            }
             if ((await loc.count()) > 0) {
               await loc.setInputFiles(uploadPath);
               filledCount += 1;
@@ -239,6 +248,10 @@ async function handleRequest(req) {
           }
         }
       }, unansweredLabels);
+
+      if (process.env.APPLYFORGE_SCREENSHOT_PATH) {
+        await page.screenshot({ path: process.env.APPLYFORGE_SCREENSHOT_PATH, fullPage: true }).catch(() => {});
+      }
 
       if (req.keep_open_ms && Number(req.keep_open_ms) > 0 && !req.headless) {
         await page.waitForTimeout(Math.min(Number(req.keep_open_ms), 60000));

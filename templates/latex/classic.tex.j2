@@ -1,6 +1,10 @@
 \documentclass[letterpaper,10pt]{article}
 
-\usepackage[T1]{fontenc}
+\ifdefined\pdfgentounicode
+  \usepackage[T1]{fontenc}
+  \input{glyphtounicode}
+  \pdfgentounicode=1
+\fi
 \usepackage{latexsym}
 \usepackage[empty]{fullpage}
 \usepackage{titlesec}
@@ -10,7 +14,6 @@
 \usepackage{fancyhdr}
 \usepackage[english]{babel}
 \usepackage{geometry}
-\input{glyphtounicode}
 
 % Overleaf reference margins and layout
 \geometry{top=0.5in, bottom=0.5in, left=0.5in, right=0.5in}
@@ -39,8 +42,6 @@
   {0pt}
   {8pt}
   {5pt}
-
-\pdfgentounicode=1
 
 %---------- RESUME MACROS ----------
 \newcommand{\resumeItem}[1]{
