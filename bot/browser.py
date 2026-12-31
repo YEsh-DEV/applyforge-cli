@@ -477,3 +477,149 @@ class BrowserManager:
             self._playwright = None
 
         logger.info("Browser closed")
+
+
+def _form_target_url(url: str) -> str:
+    """Resolve direct ATS posting URLs to their application form sub-path when applicable."""
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path.rstrip("/")
+    if "lever.co" in host and path.count("/") >= 2 and not path.endswith("/apply"):
+        return parsed._replace(path=f"{path}/apply").geturl()
+    if "ashbyhq.com" in host and path.count("/") >= 2 and not path.endswith("/application"):
+        return parsed._replace(path=f"{path}/application").geturl()
+    return url
+
+
+def inspect_url_form_fields(
+    url: str,
+    config: AppConfig | None = None,
+    *,
+    site_terms_verified: bool = False,
+) -> dict[str, Any]:
+    """Safely open a permitted URL in an isolated browser and extract visible form controls.
+
+    Never bypasses CAPTCHA/WAF/403/MFA gates and never submits forms.
+    """
+    from core.package_builder import get_default_config
+    from core.policy import PortalAction, evaluate_portal_policy
+
+    decision = evaluate_portal_policy(url, site_terms_verified=site_terms_verified)
+    if decision.action in (PortalAction.PREPARE_ONLY, PortalAction.NO_AUTOMATED_APPLY, PortalAction.STOP):
+        return {
+            "blocked": True,
+            "reason": decision.reason,
+            "portal": decision.portal,
+            "action": decision.action.value,
+            "fields": [],
+        }
+
+    target_url = _form_target_url(url)
+    cfg = config or get_default_config()
+    manager = BrowserManager(cfg)
+    try:
+        page = manager.get_page()
+        resp = page.goto(target_url, wait_until="domcontentloaded")
+        status_code = resp.status if resp is not None and hasattr(resp, "status") else 200
+        if status_code in (401, 403, 429):
+            return {
+                "blocked": True,
+                "reason": f"Portal returned HTTP {status_code}; manual browser handoff required.",
+                "portal": decision.portal,
+                "action": PortalAction.STOP.value,
+                "fields": [],
+            }
+
+        try:
+            page.wait_for_selector("input, textarea, select", timeout=5000)
+        except Exception:
+            pass
+
+        body_text = ""
+        try:
+            body_text = (page.inner_text("body") or "").lower()
+        except Exception:
+            body_text = ""
+        challenge_markers = (
+            "cf-browser-verification",
+            "just a moment...",
+            "verify you are human",
+            "g-recaptcha",
+            "hcaptcha",
+            "turnstile",
+        )
+        if any(m in body_text for m in challenge_markers):
+            return {
+                "blocked": True,
+                "reason": "Anti-bot or CAPTCHA verification detected; pausing for human handoff.",
+                "portal": decision.portal,
+                "action": PortalAction.HUMAN_HANDOFF.value,
+                "fields": [],
+            }
+
+        extracted = page.evaluate(
+            """() => {
+                const els = Array.from(document.querySelectorAll('input, select, textarea'));
+                const out = [];
+                const clean = (s) => (s || '').replace(/\\s+/g, ' ').trim();
+                for (const el of els) {
+                    const tag = el.tagName.toLowerCase();
+                    const type = (el.getAttribute('type') || (tag === 'textarea' ? 'textarea' : tag)).toLowerCase();
+                    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) continue;
+                    let label = '';
+                    if (el.labels && el.labels.length > 0) {
+                        label = clean(el.labels[0].innerText);
+                    }
+                    if (!label && el.getAttribute('aria-labelledby')) {
+                        const ref = document.getElementById(el.getAttribute('aria-labelledby'));
+                        if (ref) label = clean(ref.innerText);
+                    }
+                    if (!label) {
+                        const parentLabel = el.closest('label, [role="group"], .application-question, .field');
+                        if (parentLabel) {
+                            const lbl = parentLabel.querySelector('.application-label, label, legend');
+                            if (lbl) label = clean(lbl.innerText);
+                        }
+                    }
+                    if (!label) {
+                        label = clean(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('id'));
+                    }
+                    const options = tag === 'select'
+                        ? Array.from(el.options || []).map(o => clean(o.textContent || o.value)).filter(Boolean)
+                        : [];
+                    const maxLenAttr = el.getAttribute('maxlength');
+                    const maxLength = maxLenAttr && /^\\d+$/.test(maxLenAttr) ? parseInt(maxLenAttr, 10) : null;
+                    const name = clean(el.getAttribute('name') || el.getAttribute('id') || label);
+                    if (!name && !label) continue;
+                    out.push({
+                        name: name,
+                        label: label,
+                        type: type,
+                        required: Boolean(el.required || el.getAttribute('aria-required') === 'true'),
+                        options: options,
+                        max_length: maxLength
+                    });
+                }
+                return out;
+            }"""
+        )
+        return {
+            "blocked": False,
+            "reason": "Form controls extracted without clicking submit.",
+            "portal": decision.portal,
+            "action": decision.action.value,
+            "page_title": page.title() if hasattr(page, "title") else "",
+            "fields": extracted if isinstance(extracted, list) else [],
+        }
+    except Exception as exc:
+        return {
+            "blocked": True,
+            "reason": f"Browser form inspection paused safely: {exc}",
+            "portal": decision.portal,
+            "action": PortalAction.MANUAL_HANDOFF.value,
+            "fields": [],
+        }
+    finally:
+        manager.close()
