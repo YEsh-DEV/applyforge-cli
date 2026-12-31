@@ -214,6 +214,41 @@ CREATE TABLE IF NOT EXISTS company_research (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_cr_company ON company_research(company);
+
+CREATE TABLE IF NOT EXISTS dogfooding_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER REFERENCES applications(id),
+    job_url TEXT NOT NULL,
+    requisition_id TEXT,
+    company TEXT NOT NULL,
+    job_title TEXT NOT NULL,
+    portal TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'analysis',
+    fit_decision TEXT,
+    fit_score INTEGER,
+    research_sources_json TEXT DEFAULT '[]',
+    resume_md_path TEXT,
+    resume_pdf_path TEXT,
+    resume_sha256 TEXT,
+    cover_letter_path TEXT,
+    cover_letter_sha256 TEXT,
+    verification_passed INTEGER,
+    verification_summary TEXT,
+    form_fields_json TEXT DEFAULT '[]',
+    approval_snapshot_sha256 TEXT,
+    workflow_state TEXT NOT NULL DEFAULT 'NEW',
+    submission_receipt TEXT,
+    failure_stage TEXT,
+    failure_root_cause TEXT,
+    retry_safe INTEGER NOT NULL DEFAULT 0,
+    user_intervention_required INTEGER NOT NULL DEFAULT 0,
+    invalidates_previous_approval INTEGER NOT NULL DEFAULT 0,
+    recovery_action TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_dl_app_id ON dogfooding_logs(application_id);
+CREATE INDEX IF NOT EXISTS idx_dl_created ON dogfooding_logs(created_at);
 """
 
 
@@ -329,6 +364,44 @@ class Database:
             conn.execute(
                 "ALTER TABLE approval_snapshots ADD COLUMN proposed_answers_json TEXT DEFAULT '{}'"
             )
+
+        # Ensure dogfooding_logs exists on legacy DBs created before pilot logging
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS dogfooding_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                application_id INTEGER REFERENCES applications(id),
+                job_url TEXT NOT NULL,
+                requisition_id TEXT,
+                company TEXT NOT NULL,
+                job_title TEXT NOT NULL,
+                portal TEXT NOT NULL,
+                stage TEXT NOT NULL DEFAULT 'analysis',
+                fit_decision TEXT,
+                fit_score INTEGER,
+                research_sources_json TEXT DEFAULT '[]',
+                resume_md_path TEXT,
+                resume_pdf_path TEXT,
+                resume_sha256 TEXT,
+                cover_letter_path TEXT,
+                cover_letter_sha256 TEXT,
+                verification_passed INTEGER,
+                verification_summary TEXT,
+                form_fields_json TEXT DEFAULT '[]',
+                approval_snapshot_sha256 TEXT,
+                workflow_state TEXT NOT NULL DEFAULT 'NEW',
+                submission_receipt TEXT,
+                failure_stage TEXT,
+                failure_root_cause TEXT,
+                retry_safe INTEGER NOT NULL DEFAULT 0,
+                user_intervention_required INTEGER NOT NULL DEFAULT 0,
+                invalidates_previous_approval INTEGER NOT NULL DEFAULT 0,
+                recovery_action TEXT,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
 
     def save_application(
         self,
@@ -1952,3 +2025,126 @@ class Database:
                 (company,),
             ).fetchone()
             return dict(row) if row else None
+
+    # ------------------------------------------------------------------
+    # Private dogfooding run & failure logs
+    # ------------------------------------------------------------------
+
+    def save_dogfooding_log(
+        self,
+        *,
+        job_url: str,
+        company: str,
+        job_title: str,
+        portal: str,
+        application_id: int | None = None,
+        requisition_id: str | None = None,
+        stage: str = "analysis",
+        fit_decision: str | None = None,
+        fit_score: int | None = None,
+        research_sources_json: str = "[]",
+        resume_md_path: str | None = None,
+        resume_pdf_path: str | None = None,
+        resume_sha256: str | None = None,
+        cover_letter_path: str | None = None,
+        cover_letter_sha256: str | None = None,
+        verification_passed: bool | None = None,
+        verification_summary: str | None = None,
+        form_fields_json: str = "[]",
+        approval_snapshot_sha256: str | None = None,
+        workflow_state: str = "NEW",
+        submission_receipt: str | None = None,
+        failure_stage: str | None = None,
+        failure_root_cause: str | None = None,
+        retry_safe: bool = False,
+        user_intervention_required: bool = False,
+        invalidates_previous_approval: bool = False,
+        recovery_action: str | None = None,
+    ) -> int:
+        """Persist a redacted pilot dogfooding preparation/failure log entry."""
+        from core.security_guard import redact_sensitive_data
+
+        safe_failure = redact_sensitive_data(failure_root_cause) if failure_root_cause else None
+        safe_receipt = redact_sensitive_data(submission_receipt) if submission_receipt else None
+        safe_recovery = redact_sensitive_data(recovery_action) if recovery_action else None
+        safe_summary = redact_sensitive_data(verification_summary) if verification_summary else None
+        ver_val = None if verification_passed is None else (1 if verification_passed else 0)
+
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO dogfooding_logs (
+                    application_id, job_url, requisition_id, company, job_title, portal,
+                    stage, fit_decision, fit_score, research_sources_json,
+                    resume_md_path, resume_pdf_path, resume_sha256,
+                    cover_letter_path, cover_letter_sha256,
+                    verification_passed, verification_summary,
+                    form_fields_json, approval_snapshot_sha256, workflow_state,
+                    submission_receipt, failure_stage, failure_root_cause,
+                    retry_safe, user_intervention_required, invalidates_previous_approval,
+                    recovery_action
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    application_id,
+                    job_url,
+                    requisition_id,
+                    company,
+                    job_title,
+                    portal,
+                    stage,
+                    fit_decision,
+                    fit_score,
+                    research_sources_json,
+                    resume_md_path,
+                    resume_pdf_path,
+                    resume_sha256,
+                    cover_letter_path,
+                    cover_letter_sha256,
+                    ver_val,
+                    safe_summary,
+                    form_fields_json,
+                    approval_snapshot_sha256,
+                    workflow_state,
+                    safe_receipt,
+                    failure_stage,
+                    safe_failure,
+                    1 if retry_safe else 0,
+                    1 if user_intervention_required else 0,
+                    1 if invalidates_previous_approval else 0,
+                    safe_recovery,
+                ),
+            )
+            return cursor.lastrowid  # type: ignore[return-value]
+
+    def get_dogfooding_logs(
+        self, application_id: int | None = None, limit: int = 50
+    ) -> list[dict]:
+        """Return recent private dogfooding log entries ordered newest-first."""
+        with self._connect() as conn:
+            if application_id is not None:
+                rows = conn.execute(
+                    "SELECT * FROM dogfooding_logs WHERE application_id = ? ORDER BY id DESC LIMIT ?",
+                    (application_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM dogfooding_logs ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        results: list[dict] = []
+        for row in rows:
+            d = dict(row)
+            d["verification_passed"] = (
+                None if d["verification_passed"] is None else bool(d["verification_passed"])
+            )
+            d["retry_safe"] = bool(d["retry_safe"])
+            d["user_intervention_required"] = bool(d["user_intervention_required"])
+            d["invalidates_previous_approval"] = bool(d["invalidates_previous_approval"])
+            results.append(d)
+        return results
+
+    def get_latest_dogfooding_log(self, application_id: int) -> dict | None:
+        """Return the latest dogfooding log entry for *application_id*, if any."""
+        rows = self.get_dogfooding_logs(application_id=application_id, limit=1)
+        return rows[0] if rows else None
