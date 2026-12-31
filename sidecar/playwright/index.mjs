@@ -69,9 +69,9 @@ async function extractDomFields(page) {
         if (ref) label = clean(ref.innerText);
       }
       if (!label) {
-        const grp = el.closest('label, [role="group"], .application-question, .field');
+        const grp = el.closest('[data-automation-id="questionItem"], [role="listitem"], label, [role="group"], .application-question, .field');
         if (grp) {
-          const lbl = grp.querySelector('.application-label, label, legend');
+          const lbl = grp.querySelector('[data-automation-id="questionTitle"], [data-automation-id="questionTitleText"], .application-label, label, legend');
           if (lbl) label = clean(lbl.innerText);
         }
       }
@@ -162,6 +162,11 @@ async function handleRequest(req) {
       };
     }
 
+    // Ensure virtualized SPA forms (e.g. Microsoft Forms) mount lower sections before DOM extraction
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
+    await page.waitForTimeout(350);
+    await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+
     const fields = await extractDomFields(page);
     const domHash = canonicalFieldsHash(fields);
 
@@ -209,7 +214,7 @@ async function handleRequest(req) {
             : uploads.resume;
           if (uploadPath && fs.existsSync(uploadPath)) {
             let loc = page.locator(`input[type="file"][name="${field.name}"], input[type="file"][id="${field.name}"]`).first();
-            if ((await loc.count()) === 0 && field.name.startsWith('input_files_input_')) {
+            if ((await loc.count()) === 0 && !field.name.toLowerCase().includes('cover')) {
               loc = page.locator('input[type="file"]').first();
             }
             if ((await loc.count()) > 0) {
@@ -224,16 +229,45 @@ async function handleRequest(req) {
 
         const val = toFill[field.name] ?? toFill[field.label];
         if (val !== undefined && val !== null && String(val).length > 0) {
-          const sel = `[name="${field.name}"], [id="${field.name}"]`;
-          const el = page.locator(sel).first();
+          let el = null;
+          if (field.type === 'radio' || field.type === 'checkbox') {
+            const escLbl = (field.label || '').replace(/"/g, '');
+            const byAttr = page.locator(`input[type="${field.type}"][name="${field.name}"][value="${escLbl}"], input[type="${field.type}"][aria-label="${escLbl}"]`).first();
+            if ((await byAttr.count()) > 0) {
+              el = byAttr;
+            }
+          }
+          if (!el) {
+            el = page.locator(`[name="${field.name}"], [id="${field.name}"]`).first();
+          }
+          if ((await el.count()) === 0 && field.label) {
+            const escRx = field.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+            const qItem = page.locator('[data-automation-id="questionItem"], [role="listitem"]', { hasText: new RegExp(escRx, 'i') }).first();
+            if ((await qItem.count()) > 0) {
+              if (field.type === 'radio' || field.type === 'checkbox') {
+                el = qItem.locator(`input[type="${field.type}"]`).first();
+              } else {
+                el = qItem.locator('input, textarea, select').first();
+              }
+            }
+          }
           if ((await el.count()) > 0) {
             if (field.type === 'select') {
               await el.selectOption({ label: String(val) }).catch(() => el.selectOption(String(val)));
+              filledCount += 1;
+              continue;
+            } else if (field.type === 'checkbox' || field.type === 'radio') {
+              const yes = val === true || ['true', '1'].includes(String(val).toLowerCase()) || String(val) === field.label;
+              if (yes) {
+                await el.check({ force: true });
+                filledCount += 1;
+                continue;
+              }
             } else {
               await el.fill(String(val));
+              filledCount += 1;
+              continue;
             }
-            filledCount += 1;
-            continue;
           }
         }
         if (field.required) unansweredLabels.push(field.label || field.name);
