@@ -134,13 +134,41 @@ def render_latex_package(
     }
 
     if cover_letter_text.strip():
+        import re
+        from types import SimpleNamespace
+        from typing import Any
+
         cl_txt_path = cl_dir / f"{slug}.txt"
         cl_tex_path = cl_dir / f"{slug}.tex"
         cl_pdf_path = cl_dir / f"{slug}.pdf"
         cl_txt_path.write_text(cover_letter_text, encoding="utf-8")
 
+        header_profile: Any = cfg.profile
+        cfg_name = (getattr(cfg.profile, "full_name", "") or "").strip()
+        if cfg_name in ("", "Applicant", "Example User"):
+            md_lines = [ln.strip() for ln in resume_markdown.splitlines() if ln.strip()]
+            parsed_name = md_lines[0].lstrip("#").strip() if md_lines and md_lines[0].startswith("#") else cfg_name
+            contact_blob = md_lines[1] if len(md_lines) > 1 and not md_lines[1].startswith("#") else ""
+            email_m = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", contact_blob)
+            phone_m = re.search(r"\+?\d[\d\s().-]{7,}\d", contact_blob)
+            loc_parts = [
+                part.strip()
+                for part in re.split(r"\s*[|•·]\s*", contact_blob)
+                if part.strip()
+                and "@" not in part
+                and not re.fullmatch(r"\+?\d[\d\s().-]{7,}\d", part.strip())
+                and "http" not in part.lower()
+            ]
+            header_profile = SimpleNamespace(
+                full_name=parsed_name or cfg_name,
+                email=email_m.group(0) if email_m else "",
+                phone_full=phone_m.group(0) if phone_m else "",
+                location=loc_parts[0] if loc_parts else "",
+                linkedin_url=getattr(cfg.profile, "linkedin_url", ""),
+            )
+
         cl_ctx = build_cover_letter_context(
-            cover_letter_text, cfg.profile, job_title=job_title, company=company
+            cover_letter_text, header_profile, job_title=job_title, company=company
         )
         cl_tex = render_cover_letter_template(template, cl_ctx)
         cl_tex_path.write_text(cl_tex, encoding="utf-8")
@@ -154,7 +182,7 @@ def render_latex_package(
             render_cover_letter_fallback_pdf(
                 cover_letter_text,
                 cl_pdf_path,
-                profile=cfg.profile,
+                profile=header_profile,
                 job_title=job_title,
                 company=company,
             )

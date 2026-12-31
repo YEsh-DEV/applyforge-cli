@@ -14,14 +14,37 @@ from core.contracts import (
     FormAnswerDraft,
 )
 from core.schemas import AnswerMemoryDocument, ProfileDocument
-from core.security_guard import FORBIDDEN_FIELD_NAMES, detect_prompt_injection
+from core.security_guard import (
+    FORBIDDEN_FIELD_NAMES,
+    SecurityViolationError,
+    assert_no_forbidden_secrets,
+    detect_prompt_injection,
+)
 
 CONFIDENCE_THRESHOLD = 0.85
+
+ANSWER_TAXONOMY_CATEGORIES: tuple[str, ...] = (
+    "personal_identity",
+    "education",
+    "experience",
+    "technical_skills",
+    "project_description",
+    "why_this_company",
+    "why_this_role",
+    "behavioral_situational",
+    "portfolio",
+    "work_authorization",
+    "sponsorship",
+    "salary_compensation",
+    "legal_declaration",
+    "other_unknown",
+)
 
 SENSITIVE_SEMANTIC_TYPES: frozenset[str] = frozenset({
     "work_authorization",
     "visa_sponsorship",
     "salary_expectation",
+    "legal_declaration",
 })
 
 SEMANTIC_TYPES: tuple[str, ...] = (
@@ -153,6 +176,85 @@ _PARTIAL_NAME_RE = re.compile(r"\b(?:middle|given|family|sur)\s*name\b", re.I)
 _FIRST_NAME_RE = re.compile(r"\b(?:first[\s_-]*name|given[\s_-]*name)\b", re.I)
 _LAST_NAME_RE = re.compile(r"\b(?:last[\s_-]*name|surname|family[\s_-]*name)\b", re.I)
 
+_TAXONOMY_LABEL_RULES: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = (
+    ("why_this_company", (re.compile(r"\bwhy\b.*\b(?:company|us|organization|team|work here)\b", re.I),)),
+    ("why_this_role", (re.compile(r"\bwhy\b.*\b(?:role|position|internship|job|apply)\b", re.I),)),
+    (
+        "behavioral_situational",
+        (
+            re.compile(r"\btell (?:me|us) about a time\b", re.I),
+            re.compile(r"\b(?:challenging|conflict|disagreement|ownership|mistake|proud)\b", re.I),
+        ),
+    ),
+    ("project_description", (re.compile(r"\b(?:describe|detail).*\bproject\b|\bflagship project\b", re.I),)),
+    ("technical_skills", (re.compile(r"\b(?:technical|domain)\s+skills?\b|\bpreferred\s+language\b", re.I),)),
+    ("education", (re.compile(r"\b(?:school|university|degree|major|branch|cgpa|gpa|backlog|arrear|student)\b", re.I),)),
+    ("portfolio", (re.compile(r"\b(?:github|portfolio|website|work\s+samples?)\b", re.I),)),
+    ("legal_declaration", (re.compile(r"\b(?:non-?competes?|sanctioned|government\s+entity|acknowledge|certify|background\s+check|declaration|eeo|veteran|disability)\b", re.I),)),
+    ("experience", (re.compile(r"\b(?:employer|current\s+title|work\s+history)\b", re.I),)),
+)
+
+_EMAIL_FORMAT_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_URL_FORMAT_RE = re.compile(r"^https?://\S+$", re.I)
+_NUMBER_FORMAT_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+_DATE_FORMAT_RE = re.compile(r"^(?:\d{4}-\d{2}(?:-\d{2})?|\d{1,2}/\d{1,2}/\d{2,4})$")
+
+
+def map_to_taxonomy_category(semantic_type: str, label: str = "") -> str:
+    """Map an internal field semantic type and label into the 14-class Answer Taxonomy."""
+    direct: dict[str, str] = {
+        "full_name": "personal_identity",
+        "first_name": "personal_identity",
+        "last_name": "personal_identity",
+        "email": "personal_identity",
+        "phone": "personal_identity",
+        "linkedin_url": "portfolio",
+        "graduation_year": "education",
+        "professional_experience": "experience",
+        "work_authorization": "work_authorization",
+        "visa_sponsorship": "sponsorship",
+        "salary_expectation": "salary_compensation",
+        "notice_period": "experience",
+        "legal_declaration": "legal_declaration",
+    }
+    if semantic_type in direct:
+        return direct[semantic_type]
+    for category, patterns in _TAXONOMY_LABEL_RULES:
+        if any(pat.search(label) for pat in patterns):
+            return category
+    return "other_unknown"
+
+
+def validate_form_answer(answer: Any, field: CanonicalFormField) -> list[str]:
+    """Deterministically validate *answer* against *field* constraints and forbidden secrets."""
+    errors: list[str] = []
+    if answer in (None, ""):
+        return errors
+    try:
+        assert_no_forbidden_secrets({"label": field.label, "value": answer}, context="form_answer")
+    except SecurityViolationError as exc:
+        errors.append(str(exc))
+        return errors
+
+    text = str(answer).strip()
+    if field.max_length is not None and len(text) > field.max_length:
+        errors.append(
+            f"Answer length {len(text)} exceeds field max_length={field.max_length}"
+        )
+    if field.options and not _option_matches(text, field.options):
+        errors.append(
+            f"Answer '{text}' is not in allowed options: {', '.join(field.options)}"
+        )
+    if field.expected_format == "email" and not _EMAIL_FORMAT_RE.match(text):
+        errors.append(f"Expected valid email format for '{field.label}'")
+    elif field.expected_format == "url" and not _URL_FORMAT_RE.match(text):
+        errors.append(f"Expected http(s) URL format for '{field.label}'")
+    elif field.expected_format == "number" and not _NUMBER_FORMAT_RE.match(text):
+        errors.append(f"Expected numeric value for '{field.label}'")
+    elif field.expected_format == "date" and not _DATE_FORMAT_RE.match(text):
+        errors.append(f"Expected date value for '{field.label}'")
+    return errors
+
 
 def sanitize_form_label(raw_text: str, max_len: int = 300) -> str:
     """Sanitize untrusted DOM label text into a plain single-line string."""
@@ -280,6 +382,11 @@ def classify_form_field(raw_field: Mapping[str, Any], index: int = 0) -> Canonic
         if str(opt).strip()
     ]
 
+    raw_max_len = raw_field.get("max_length") or raw_field.get("maxlength")
+    max_length = int(raw_max_len) if isinstance(raw_max_len, (int, str)) and str(raw_max_len).isdigit() else None
+    raw_fmt = str(raw_field.get("expected_format") or raw_field.get("type") or "").strip().lower()
+    expected_format = raw_fmt if raw_fmt in {"email", "url", "number", "date"} else ""
+
     raw_name = str(raw_field.get("name") or "")
     if _field_has_injection(raw_field) or _field_is_forbidden(raw_label, field_id, raw_name):
         return CanonicalFormField(
@@ -287,13 +394,21 @@ def classify_form_field(raw_field: Mapping[str, Any], index: int = 0) -> Canonic
             label=clean_label,
             control_type=control_type,
             semantic_type="unknown",
+            taxonomy_category="other_unknown",
             required=required,
             options=options,
+            max_length=max_length,
+            expected_format=expected_format,
             confidence=0.0,
             requires_user_confirmation=True,
         )
 
     sem_type, confidence, is_ambiguous = _classify_semantic_type(raw_field, clean_label, control_type)
+    taxonomy_category = map_to_taxonomy_category(sem_type, clean_label)
+    if sem_type == "unknown" and taxonomy_category == "legal_declaration":
+        sem_type = "legal_declaration"
+        confidence = max(confidence, 0.90)
+
     requires_confirm = (
         sem_type in SENSITIVE_SEMANTIC_TYPES
         or sem_type == "unknown"
@@ -306,8 +421,11 @@ def classify_form_field(raw_field: Mapping[str, Any], index: int = 0) -> Canonic
         label=clean_label,
         control_type=control_type,
         semantic_type=sem_type,
+        taxonomy_category=taxonomy_category,
         required=required,
         options=options,
+        max_length=max_length,
+        expected_format=expected_format,
         confidence=confidence,
         requires_user_confirmation=requires_confirm,
     )
@@ -437,6 +555,7 @@ def build_form_plan(
                     field_id=field.field_id,
                     label=field.label,
                     semantic_type=field.semantic_type,
+                    taxonomy_category=field.taxonomy_category,
                     proposed_value=proposed,
                     state=AnswerState.AMBIGUOUS,
                     confidence=field.confidence,
@@ -454,6 +573,7 @@ def build_form_plan(
                     field_id=field.field_id,
                     label=field.label,
                     semantic_type=field.semantic_type,
+                    taxonomy_category=field.taxonomy_category,
                     proposed_value=proposed,
                     state=AnswerState.SENSITIVE,
                     confidence=field.confidence if proposed is not None else 0.0,
@@ -471,6 +591,7 @@ def build_form_plan(
                         field_id=field.field_id,
                         label=field.label,
                         semantic_type="unknown",
+                        taxonomy_category=field.taxonomy_category,
                         proposed_value=mem_match.entry.answer,
                         state=AnswerState.NEEDS_CONTEXT,
                         confidence=min(mem_match.score, 0.80),
@@ -484,6 +605,7 @@ def build_form_plan(
                         field_id=field.field_id,
                         label=field.label,
                         semantic_type="unknown",
+                        taxonomy_category=field.taxonomy_category,
                         proposed_value=None,
                         state=AnswerState.UNKNOWN,
                         confidence=0.0,
@@ -522,6 +644,7 @@ def build_form_plan(
                         field_id=field.field_id,
                         label=field.label,
                         semantic_type=field.semantic_type,
+                        taxonomy_category=field.taxonomy_category,
                         proposed_value=proposed_value,
                         state=AnswerState.NEEDS_CONTEXT,
                         confidence=min(field.confidence, mem_match.score),
@@ -537,6 +660,7 @@ def build_form_plan(
                     field_id=field.field_id,
                     label=field.label,
                     semantic_type=field.semantic_type,
+                    taxonomy_category=field.taxonomy_category,
                     proposed_value=None,
                     state=AnswerState.NEEDS_CONTEXT,
                     confidence=0.0,
@@ -546,17 +670,21 @@ def build_form_plan(
             )
             continue
 
-        if not _option_matches(proposed_value, field.options):
+        val_errors = validate_form_answer(proposed_value, field)
+        if val_errors or not _option_matches(proposed_value, field.options):
             drafts.append(
                 FormAnswerDraft(
                     field_id=field.field_id,
                     label=field.label,
                     semantic_type=field.semantic_type,
+                    taxonomy_category=field.taxonomy_category,
                     proposed_value=proposed_value,
                     state=AnswerState.AMBIGUOUS,
                     confidence=0.60,
                     requires_user_confirmation=True,
                     source=source,
+                    evidence_refs=[source] if source else [],
+                    validation_errors=val_errors,
                 )
             )
             continue
@@ -566,11 +694,13 @@ def build_form_plan(
                 field_id=field.field_id,
                 label=field.label,
                 semantic_type=field.semantic_type,
+                taxonomy_category=field.taxonomy_category,
                 proposed_value=proposed_value,
                 state=AnswerState.VERIFIED,
                 confidence=field.confidence,
                 requires_user_confirmation=False,
                 source=source,
+                evidence_refs=[source] if source else [],
             )
         )
 

@@ -30,6 +30,7 @@ from config.settings import (
     load_config,
     load_local_dotenv,
     resolve_env_api_key,
+    restrict_local_permissions,
     save_config,
 )
 from core.ai_engine import (
@@ -80,12 +81,14 @@ def _require_config() -> AppConfig:
 
 
 def _get_profile_dirs() -> tuple[Path, Path, Path]:
-    profile_dir = get_data_dir() / "profile"
+    data_dir = get_data_dir()
+    profile_dir = data_dir / "profile"
     exp_dir = profile_dir / "experiences"
     res_dir = profile_dir / "resumes"
     cl_dir = profile_dir / "cover_letters"
-    for d in (exp_dir, res_dir, cl_dir):
+    for d in (data_dir, profile_dir, exp_dir, res_dir, cl_dir):
         d.mkdir(parents=True, exist_ok=True)
+        restrict_local_permissions(d, is_dir=True)
     return exp_dir, res_dir, cl_dir
 
 
@@ -101,7 +104,7 @@ def _mask_key(key: str) -> str:
 @click.option("--verbose", "-v", is_flag=True, help="Enable verbose debug logging.")
 @click.pass_context
 def cli(ctx: click.Context, verbose: bool) -> None:
-    """AutoApply CLI — job search, LaTeX tailoring, and assisted applications."""
+    """ApplyForge CLI — job search, LaTeX tailoring, and assisted applications."""
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
     load_local_dotenv()
@@ -115,7 +118,7 @@ def doctor(verify_keys: bool) -> None:
     cfg = load_config()
     data_dir = get_data_dir()
 
-    table = Table(title="AutoApply Diagnostics")
+    table = Table(title="ApplyForge Diagnostics")
     table.add_column("Component", style="cyan")
     table.add_column("Status", style="green")
     table.add_column("Details")
@@ -140,13 +143,26 @@ def doctor(verify_keys: bool) -> None:
             "No pdflatex/tectonic found; .tex files still generated, PDF uses ReportLab",
         )
 
-    # Playwright
+    # Playwright & browser engines
     try:
         import playwright  # noqa: F401
 
         table.add_row("Playwright", "INSTALLED", "Browser automation available")
     except ImportError:
-        table.add_row("Playwright", "MISSING", "Install playwright")
+        table.add_row("Playwright", "MISSING", "Install applyforge[browser] and playwright chromium")
+
+    try:
+        from bot.browser import detect_available_browsers, diagnose_browser_environment
+
+        active_browser = diagnose_browser_environment(cfg)
+        all_browsers = detect_available_browsers(cfg)
+        available_names = ", ".join(k for k, v in all_browsers.items() if v.available) or "none"
+        status_label = "OK" if active_browser.available else "MISSING"
+        details = active_browser.executable_path or active_browser.error or "No executable found"
+        table.add_row("Browser Engine", f"{status_label} ({active_browser.engine})", details)
+        table.add_row("Browser Engines", "DETECTED", f"{available_names} | profile: {active_browser.profile_dir}")
+    except Exception as exc:
+        table.add_row("Browser Engine", "WARN", str(exc))
 
     # LLM Providers
     if cfg:
@@ -341,6 +357,7 @@ def add_experience(source_path: Path) -> None:
     text = extract_text(source_path)
     dest = exp_dir / f"{source_path.stem}.txt"
     dest.write_text(text, encoding="utf-8")
+    restrict_local_permissions(dest, is_dir=False)
     console.print(f"[green]Saved experience text to[/green] {dest}")
 
 
@@ -566,7 +583,19 @@ def _load_answers_json(answers_json: Path | None) -> dict[str, Any]:
 
 
 @cli.command("apply")
+@click.argument("job_url", required=False, default=None)
 @click.option("--job-id", type=int, default=None, help="Apply to a single discovered job ID from SQLite.")
+@click.option("--jd-file", type=click.Path(exists=True, path_type=Path), default=None, help="Optional JD text file (use when portal blocks automated fetch).")
+@click.option("--resume-md", type=click.Path(exists=True, path_type=Path), default=None, help="Optional pre-tailored Markdown resume.")
+@click.option("--cover-letter-file", type=click.Path(exists=True, path_type=Path), default=None, help="Optional pre-written formal cover letter text.")
+@click.option("--company", default="", help="Optional company name override.")
+@click.option("--title", default="", help="Optional job title override.")
+@click.option("--location", default="", help="Optional location override.")
+@click.option("--domain", default="", help="Optional official employer domain for research.")
+@click.option("--template", type=click.Choice(AVAILABLE_TEMPLATES), default="classic", show_default=True)
+@click.option("--fetch-live", is_flag=True, help="Fetch live official company pages for research.")
+@click.option("--inspect-browser", is_flag=True, help="Stage B: inspect permitted ATS form controls in an isolated browser without submitting.")
+@click.option("--approve", is_flag=True, help="Record explicit SHA-256 human approval after interactive confirmation (never bypasses manual portals).")
 @click.option("--mode", type=click.Choice(["dry-run", "review", "watch", "full_auto"]), default="review", show_default=True)
 @click.option("--max-apply", type=int, default=10, show_default=True, help="Maximum applications in this CLI run.")
 @click.option("--site-terms-verified", is_flag=True, help="Confirm applicable career page terms were verified.")
@@ -577,13 +606,44 @@ def _load_answers_json(answers_json: Path | None) -> dict[str, Any]:
     help="Path to JSON file of approved form answers.",
 )
 def apply_cmd(
+    job_url: str | None,
     job_id: int | None,
+    jd_file: Path | None,
+    resume_md: Path | None,
+    cover_letter_file: Path | None,
+    company: str,
+    title: str,
+    location: str,
+    domain: str,
+    template: str,
+    fetch_live: bool,
+    inspect_browser: bool,
+    approve: bool,
     mode: str,
     max_apply: int,
     site_terms_verified: bool,
     answers_json: Path | None,
 ) -> None:
-    """Apply to discovered jobs with policy checks, LaTeX docs, and safe handoff."""
+    """Apply via a guided single-URL session or existing SQLite queue."""
+    if job_url:
+        _run_guided_apply_cli(
+            job_url=job_url,
+            jd_file=jd_file,
+            resume_md=resume_md,
+            cover_letter_file=cover_letter_file,
+            company=company,
+            title=title,
+            location=location,
+            domain=domain,
+            template=template,
+            fetch_live=fetch_live,
+            inspect_browser=inspect_browser,
+            approve=approve,
+            mode=mode,
+            site_terms_verified=site_terms_verified,
+        )
+        return
+
     from bot.bot import APPLIERS
     from bot.browser import BrowserManager
     from core.policy import PortalAction, evaluate_portal_policy
@@ -1069,6 +1129,286 @@ def review_cmd(job_id: int, approve: bool, answers_json: Path | None) -> None:
         _get_db(), job_id, proposed_answers=answers, approve=approve
     )
     click.echo(json.dumps(out, indent=2))
+
+
+@cli.command("install-skills")
+@click.option(
+    "--target",
+    type=click.Choice(["codex", "claude", "opencode", "all"]),
+    default="all",
+    show_default=True,
+    help="Target AI coding agent skill location.",
+)
+@click.option(
+    "--scope",
+    type=click.Choice(["project", "user"]),
+    default="project",
+    show_default=True,
+    help="Install into the current repository (project) or user home directory (user).",
+)
+@click.option("--dry-run", is_flag=True, help="Preview skill destinations without writing files.")
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Overwrite customized or conflicting files in destination skill directories.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Emit machine-readable installation output.")
+def install_skills_cmd(target: str, scope: str, dry_run: bool, force: bool, as_json: bool) -> None:
+    """Install canonical ApplyForge Agent Skills into Codex, Claude Code, or OpenCode."""
+    from core.skill_installer import install_skill
+
+    summary = install_skill(
+        target=target,  # type: ignore[arg-type]
+        scope=scope,  # type: ignore[arg-type]
+        project_dir=Path.cwd(),
+        dry_run=dry_run,
+        force=force,
+    )
+    if as_json:
+        click.echo(json.dumps(summary.to_dict(), indent=2))
+        return
+    for res in summary.targets:
+        conflict_note = (
+            f" (conflicts: {', '.join(res.conflicting_files)}; pass --force to overwrite)"
+            if res.conflicting_files
+            else ""
+        )
+        click.echo(f"{res.target} ({res.status}): {res.destination} [{res.file_count} files]{conflict_note}")
+
+
+def _run_guided_apply_cli(
+    *,
+    job_url: str,
+    jd_file: Path | None,
+    resume_md: Path | None,
+    cover_letter_file: Path | None,
+    company: str,
+    title: str,
+    location: str,
+    domain: str,
+    template: str,
+    fetch_live: bool,
+    inspect_browser: bool,
+    approve: bool,
+    mode: str,
+    site_terms_verified: bool,
+) -> None:
+    """Render guided end-to-end personal application session for one JOB_URL."""
+    from core.workflow import run_guided_application_session
+
+    db = _get_db()
+    jd_text = jd_file.read_text(encoding="utf-8") if jd_file else ""
+    resume_markdown = resume_md.read_text(encoding="utf-8") if resume_md else ""
+    cover_letter_text = cover_letter_file.read_text(encoding="utf-8") if cover_letter_file else ""
+
+    res = run_guided_application_session(
+        db,
+        job_url=job_url,
+        jd_text=jd_text,
+        company=company,
+        job_title=title,
+        location=location,
+        official_domain=domain,
+        template=template,
+        resume_markdown=resume_markdown,
+        cover_letter_text=cover_letter_text,
+        fetch_live_research=fetch_live,
+        inspect_browser=inspect_browser,
+        site_terms_verified=site_terms_verified,
+        approve=approve,
+        mode=mode,
+        data_dir=get_data_dir(),
+    )
+
+    console.print("\n[bold cyan]ApplyForge · Application session[/bold cyan]")
+    console.print(f"[bold]{res.get('job_title', 'Target Role')}[/bold] @ {res.get('company', 'Unknown')} (ID: {res.get('application_id')})")
+    console.print(f"URL: {job_url} | State: [bold]{res.get('workflow_state')}[/bold]")
+
+    failure = res.get("failure")
+    if res.get("analysis") is None and failure:
+        console.print(f"[red]1. Job analysis failed ({failure['failure_stage']}):[/red] {failure['failure_root_cause']}")
+        console.print(f"[yellow]Recovery:[/yellow] {failure['recovery_action']}")
+        raise click.ClickException(failure["failure_root_cause"])
+
+    analysis = res.get("analysis") or {}
+    policy = analysis.get("policy") or {}
+    fit = (res.get("fit") or {}).get("fit") or {}
+    research = res.get("research") or {}
+    pkg = (res.get("package") or {}).get("paths") or {}
+    ver = (res.get("verification") or {}).get("report") or {}
+    vqa = res.get("visual_qa") or {}
+    form_plan = (res.get("form") or {}).get("form_plan") or {}
+
+    console.print(f"1. Job analysis: [green]Complete[/green] (portal={analysis.get('portal')}, policy={policy.get('action')})")
+    console.print(f"2. Candidate fit: [{'green' if fit.get('eligible') else 'yellow'}]{fit.get('decision', 'unknown')}[/] ({fit.get('total_score', 0)}/100)")
+    console.print(f"3. Company research: [green]Complete[/green] ({len(research.get('claims', []))} claims captured)")
+    console.print(
+        f"4. Resume & cover letter: [green]Complete[/green] "
+        f"(resume={pkg.get('resume_pdf_path', 'n/a')}, cl={pkg.get('cover_letter_pdf_path', 'none')})"
+    )
+    console.print(
+        f"5. Document verification: [{'green' if ver.get('passed') else 'red'}]{'Passed' if ver.get('passed') else 'Failed'}[/] "
+        f"(visual pages={vqa.get('page_count', 'n/a')}, warnings={len(vqa.get('warnings', []))})"
+    )
+    drafts = form_plan.get("drafts") or []
+    conf_needed = sum(1 for d in drafts if d.get("requires_user_confirmation"))
+    console.print(
+        f"6. Application form prep: [yellow]{'User review required' if conf_needed or not drafts else 'Ready'}[/yellow] "
+        f"(fields={len(drafts)}, confirmation_needed={conf_needed})"
+    )
+    console.print(f"7. Final approval: [{'green' if (res.get('review') or {}).get('approval_snapshot') else 'yellow'}]{res.get('workflow_state')}[/]")
+    if failure:
+        console.print(f"[red]Recorded failure ({failure['failure_stage']}):[/red] {failure['failure_root_cause']}")
+        console.print(f"[yellow]Next step:[/yellow] {failure['recovery_action']}")
+    console.print(f"Submission: Not yet submitted | Review command: applyforge application review {res.get('application_id')}")
+
+
+@cli.command("status")
+def status_cmd() -> None:
+    """Show personal workspace readiness, tracked DB counts, and recent pilot runs."""
+    from core.workflow import get_profile_summary
+
+    db = _get_db()
+    summary = get_profile_summary(get_data_dir())
+    apps = db.get_all_applications(limit=10000)
+    logs = db.get_dogfooding_logs(limit=5)
+
+    state_counts: dict[str, int] = {}
+    for app in apps:
+        state_counts[app.workflow_state] = state_counts.get(app.workflow_state, 0) + 1
+
+    table = Table(title="ApplyForge Personal Status")
+    table.add_column("Area", style="cyan")
+    table.add_column("Status")
+    table.add_column("Details")
+    table.add_row(
+        "Profile & FactBank",
+        "READY" if summary["profile_exists"] else "MISSING",
+        f"{summary['fact_bank']['facts_count']} facts ({summary['fact_bank']['verified_claims']} verified claims), "
+        f"{summary['answer_memory']['total_entries']} answer-memory entries",
+    )
+    table.add_row(
+        "Tracked Applications",
+        str(len(apps)),
+        ", ".join(f"{k}={v}" for k, v in sorted(state_counts.items())) or "none",
+    )
+    table.add_row("Pilot Log Entries", str(len(logs)), f"Latest URL: {logs[0]['job_url']}" if logs else "No runs yet")
+    console.print(table)
+
+
+@cli.group("profile")
+def profile_group() -> None:
+    """Inspect local verified candidate profile and fact-bank summary."""
+
+
+@profile_group.command("show")
+def profile_show_cmd() -> None:
+    """Display non-secret summary of profile.yaml, facts/, and answer-memory.yaml."""
+    from core.workflow import get_profile_summary
+
+    s = get_profile_summary(get_data_dir())
+    table = Table(title="ApplyForge Profile Summary (Non-Secret)")
+    table.add_column("Field", style="cyan")
+    table.add_column("Value")
+    table.add_row("Candidate", s["personal"]["full_name"] or "(not set)")
+    table.add_row("Location", s["personal"]["location"] or "(not set)")
+    table.add_row("Education", f"{s['education'].get('degree', '')} — {s['education'].get('institution', '')}".strip(" —"))
+    table.add_row("FactBank Dir", s["fact_bank"]["dir"])
+    table.add_row(
+        "Facts / Verified Claims",
+        f"{s['fact_bank']['facts_count']} facts | {s['fact_bank']['verified_claims']}/{s['fact_bank']['total_claims']} verified",
+    )
+    table.add_row("Technologies", ", ".join(s["fact_bank"]["technologies"][:20]) or "(none)")
+    table.add_row(
+        "Answer Memory",
+        f"{s['answer_memory']['approved_entries']} approved / {s['answer_memory']['total_entries']} total",
+    )
+    console.print(table)
+
+
+@cli.group("application")
+def application_group() -> None:
+    """Inspect and review tracked applications."""
+
+
+@application_group.command("review")
+@click.argument("application_id", type=int)
+@click.option("--json", "as_json", is_flag=True, help="Output machine-readable review bundle.")
+def application_review_cmd(application_id: int, as_json: bool) -> None:
+    """Display complete review package, verification, forms, and failure log for ID."""
+    from core.workflow import get_application_review_bundle
+
+    try:
+        bundle = get_application_review_bundle(_get_db(), application_id)
+    except KeyError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps(bundle, indent=2, default=str))
+        return
+
+    app = bundle["application"]
+    ver = bundle.get("verification") or {}
+    snap = bundle.get("approval_snapshot") or {}
+    logs = bundle.get("dogfooding_logs") or []
+
+    console.print(f"\n[bold cyan]Application #{application_id}[/bold cyan] — {app['job_title']} @ {app['company']}")
+    console.print(f"URL: {app['apply_url']} | Platform: {app['platform']} | State: [bold]{bundle['workflow_state']}[/bold]")
+    console.print(f"Fit Score: {app['match_score']} ({app.get('fit_decision') or 'n/a'}) | Status: {app['status']}")
+    console.print(f"Resume PDF: {app.get('resume_path') or 'none'}")
+    console.print(f"Cover Letter: {app.get('cover_letter_path') or 'none'}")
+    console.print(f"Verification: {'PASSED' if ver.get('passed') else ('FAILED' if ver else 'NOT RUN')} — {ver.get('summary') or ''}")
+    console.print(f"Approval Snapshot: {snap.get('snapshot_sha256') or 'Not yet approved'}")
+    if logs:
+        latest = logs[0]
+        if latest.get("failure_stage"):
+            console.print(f"[red]Latest Failure ({latest['failure_stage']}):[/red] {latest.get('failure_root_cause')}")
+            console.print(f"[yellow]Recovery:[/yellow] {latest.get('recovery_action')}")
+
+
+@cli.command("dogfood-report")
+@click.option("--limit", type=int, default=20, show_default=True)
+@click.option("--format", "fmt", type=click.Choice(["table", "md", "json"]), default="table", show_default=True)
+def dogfood_report_cmd(limit: int, fmt: str) -> None:
+    """Display private pilot dogfooding history and failure diagnostics."""
+    logs = _get_db().get_dogfooding_logs(limit=limit)
+    if fmt == "json":
+        click.echo(json.dumps(logs, indent=2, default=str))
+        return
+    if fmt == "md":
+        lines = ["| ID | AppID | Company | Role | Portal | Fit | Verify | State | Failure |", "|---|---|---|---|---|---|---|---|---|"]
+        for row in logs:
+            ver_txt = "PASS" if row["verification_passed"] else ("FAIL" if row["verification_passed"] is False else "N/A")
+            lines.append(
+                f"| {row['id']} | {row['application_id']} | {row['company']} | {row['job_title']} | "
+                f"{row['portal']} | {row.get('fit_score') or '-'} | {ver_txt} | {row['workflow_state']} | "
+                f"{row.get('failure_stage') or '-'} |"
+            )
+        click.echo("\n".join(lines))
+        return
+
+    table = Table(title="ApplyForge Private Dogfooding Pilot Log")
+    table.add_column("ID", justify="right")
+    table.add_column("App", justify="right")
+    table.add_column("Company")
+    table.add_column("Role")
+    table.add_column("Fit")
+    table.add_column("Verify")
+    table.add_column("State")
+    table.add_column("Failure / Recovery")
+    for row in logs:
+        ver_txt = "PASS" if row["verification_passed"] else ("FAIL" if row["verification_passed"] is False else "N/A")
+        table.add_row(
+            str(row["id"]),
+            str(row["application_id"] or "-"),
+            str(row["company"])[:18],
+            str(row["job_title"])[:26],
+            str(row.get("fit_score") if row.get("fit_score") is not None else "-"),
+            ver_txt,
+            str(row["workflow_state"]),
+            str(row.get("failure_stage") or "-"),
+        )
+    console.print(table)
 
 
 @cli.command("export")
