@@ -474,6 +474,16 @@ impl SqliteStore {
             .ok_or(StoreError::NotFound(application_id))?;
         let from_state = ApplicationState::parse(&cur_raw).unwrap_or(ApplicationState::New);
         validate_transition(from_state, to_state)?;
+        if to_state == ApplicationState::Confirmed
+            && confirmation_evidence.is_none_or(|ev| ev.trim().is_empty())
+        {
+            return Err(StoreError::Policy(
+                applyforge_policy::PolicyError::ApprovalMismatch(
+                    "Cannot transition to CONFIRMED without non-empty confirmation_evidence"
+                        .to_owned(),
+                ),
+            ));
+        }
         let safe_reason = reason.map(redact_sensitive_data);
         let safe_ev = confirmation_evidence.map(redact_sensitive_data);
         let meta_str = metadata.map(|m| redact_sensitive_data(&m.to_string()));

@@ -227,7 +227,11 @@ pub fn resolve_user_paths(data_dir: Option<&Path>) -> (PathBuf, PathBuf, PathBuf
     let resolved_data = resolve_data_dir(data_dir);
     let data_profile = resolved_data.join("profile");
     let local_profile = PathBuf::from("profile");
-    let base = if data_dir.is_some() && is_populated_profile_dir(&data_profile) {
+    let has_explicit_or_env_data_dir = data_dir.is_some()
+        || std::env::var("APPLYFORGE_DATA_DIR")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty());
+    let base = if has_explicit_or_env_data_dir && is_populated_profile_dir(&data_profile) {
         data_profile
     } else if is_populated_profile_dir(&local_profile) {
         local_profile
@@ -357,6 +361,19 @@ pub fn all_technologies(fb: &FactBankDocument) -> Vec<String> {
     out
 }
 
+fn tokenize_question_tokens(text: &str) -> HashSet<String> {
+    const STOP: &[&str] = &[
+        "a", "an", "and", "are", "as", "at", "be", "can", "do", "does", "enter", "for", "from",
+        "have", "has", "how", "in", "is", "of", "on", "or", "please", "provide", "that", "the",
+        "this", "to", "what", "with", "you", "your",
+    ];
+    text.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|tok| !tok.is_empty() && !STOP.contains(tok))
+        .map(str::to_owned)
+        .collect()
+}
+
 pub fn find_matching_answer<'a>(
     mem: &'a AnswerMemoryDocument,
     label: &str,
@@ -364,14 +381,45 @@ pub fn find_matching_answer<'a>(
 ) -> Option<&'a AnswerEntry> {
     let label_l = label.trim().to_ascii_lowercase();
     let sem_l = semantic_type.trim().to_ascii_lowercase();
-    mem.answers.iter().find(|entry| {
-        if entry.status != "approved" || entry.answer.is_none() {
-            return false;
+    let candidates: Vec<&AnswerEntry> = mem
+        .answers
+        .iter()
+        .filter(|e| e.status == "approved" && e.answer.is_some())
+        .collect();
+
+    if let Some(exact) = candidates.iter().copied().find(|e| {
+        e.question.trim().eq_ignore_ascii_case(&label_l)
+            || label_l.contains(&e.question_id.to_ascii_lowercase().replace('_', " "))
+    }) {
+        return Some(exact);
+    }
+
+    let q_tokens = tokenize_question_tokens(&label_l);
+    if !q_tokens.is_empty() {
+        let mut best: Option<(&AnswerEntry, f64)> = None;
+        for &entry in &candidates {
+            let e_tokens = tokenize_question_tokens(&entry.question);
+            if e_tokens.is_empty() {
+                continue;
+            }
+            let inter = q_tokens.intersection(&e_tokens).count() as f64;
+            let union = q_tokens.union(&e_tokens).count() as f64;
+            let sim = if union > 0.0 { inter / union } else { 0.0 };
+            if sim >= 0.50 && best.is_none_or(|(_, b)| sim > b) {
+                best = Some((entry, sim));
+            }
         }
-        entry.semantic_type.eq_ignore_ascii_case(&sem_l)
-            || entry.question.trim().eq_ignore_ascii_case(&label_l)
-            || label_l.contains(&entry.question_id.replace('_', " "))
-    })
+        if let Some((entry, _)) = best {
+            return Some(entry);
+        }
+    }
+
+    if !sem_l.is_empty() && !matches!(sem_l.as_str(), "general" | "unknown") {
+        return candidates
+            .into_iter()
+            .find(|e| e.semantic_type.eq_ignore_ascii_case(&sem_l));
+    }
+    None
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

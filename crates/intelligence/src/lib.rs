@@ -323,24 +323,57 @@ pub fn assess_fit(
 pub fn classify_scam(title: &str, description: &str, apply_url: &str) -> ScamClassification {
     let blob = format!("{title}\n{description}\n{apply_url}").to_ascii_lowercase();
     let mut signals = Vec::new();
+    let mut critical_hit = false;
+
     for (needle, label) in [
         ("pay a fee", "Requests upfront payment/training fee"),
+        ("pay to start", "Requests upfront payment to start"),
+        ("payment required", "Payment required before onboarding"),
+        ("fee to join", "Requests joining fee"),
+        ("processing fee", "Requests processing fee"),
         ("registration fee", "Requests registration fee"),
-        ("telegram only", "Recruiting solely via Telegram/WhatsApp"),
+        ("cash a check", "Asks candidate to cash a check"),
+        ("money order", "Mentions money order scheme"),
+        ("wire transfer", "Mentions wire transfer"),
+        ("wire money", "Asks to wire money"),
+        ("western union", "Mentions Western Union transfer"),
+        ("buy equipment", "Asks candidate to buy equipment"),
+        ("starter kit", "Requests starter kit fee"),
+        ("pay for training", "Payment required for training"),
+        ("training fee", "Training fee required"),
+        ("onboarding fee", "Onboarding fee required"),
+    ] {
+        if blob.contains(needle) {
+            critical_hit = true;
+            signals.push(label.to_owned());
+        }
+    }
+
+    for (needle, label) in [
+        ("telegram", "Informal hiring mention (Telegram)"),
+        ("whatsapp", "Informal hiring mention (WhatsApp)"),
+        ("signal", "Informal hiring mention (Signal)"),
         (
             "gmail.com",
             "Uses free personal webmail for enterprise hiring",
         ),
-        ("wire transfer", "Mentions wire transfer / check deposit"),
+        ("no interview", "Claims offer with no interview"),
+        ("without an interview", "Claims offer without an interview"),
     ] {
         if blob.contains(needle) {
             signals.push(label.to_owned());
         }
     }
-    let risk_score = (signals.len() as i32 * 25).min(100);
+
+    let base_score = (signals.len() as i32 * 25).min(100);
+    let risk_score = if critical_hit {
+        base_score.max(75)
+    } else {
+        base_score
+    };
     let classification = if signals.is_empty() {
         ScamLevel::Safe
-    } else if risk_score >= 50 {
+    } else if critical_hit || risk_score >= 50 {
         ScamLevel::HighRiskScam
     } else {
         ScamLevel::Suspicious
@@ -349,7 +382,7 @@ pub fn classify_scam(title: &str, description: &str, apply_url: &str) -> ScamCla
         classification,
         risk_score,
         signals,
-        auto_reject: false,
+        auto_reject: critical_hit,
     }
 }
 
