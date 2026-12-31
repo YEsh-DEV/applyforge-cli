@@ -102,7 +102,13 @@ include = [
 ]
 
 [tool.setuptools.package-data]
-skills = ["applyforge/SKILL.md", "applyforge/references/*.md"]
+skills = [
+    "applyforge/SKILL.md",
+    "applyforge/references/*.md",
+    "applyforge/workflows/*.md",
+    "applyforge/templates/*.md",
+    "applyforge/scripts/*.py",
+]
 templates = ["index.html", "latex/*.tex.j2"]
 profile = ["*.example.yaml", "facts/*.example.yaml"]
 

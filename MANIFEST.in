@@ -12,6 +12,9 @@ include templates/latex/*.tex.j2
 include skills/__init__.py
 include skills/applyforge/SKILL.md
 include skills/applyforge/references/*.md
+include skills/applyforge/workflows/*.md
+include skills/applyforge/templates/*.md
+include skills/applyforge/scripts/*.py
 
 recursive-include bot *.py
 recursive-include config *.py

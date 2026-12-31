@@ -1,6 +1,6 @@
 # ApplyForge Agent Skills & MCP Integration Guide
 
-ApplyForge ships a single canonical skill bundle at `skills/applyforge/` (`SKILL.md` plus 13 progressive-disclosure runbooks in `skills/applyforge/references/`) and a STDIO MCP server (`applyforge-mcp` / `autoapply-mcp`).
+ApplyForge ships a single canonical skill bundle at `skills/applyforge/` (`SKILL.md`, 15 progressive-disclosure references, workflows, templates, and visual QA scripts) and a STDIO MCP server (`applyforge-mcp` / `autoapply-mcp`).
 
 Instead of maintaining divergent copies across agent harnesses, use `core/skill_installer.py` to sync the canonical bundle cleanly to Codex CLI, Claude Code, and OpenCode.
 
@@ -11,20 +11,31 @@ Instead of maintaining divergent copies across agent harnesses, use `core/skill_
 ```text
 skills/applyforge/
 ├── SKILL.md
-└── references/
-    ├── operating-principles.md
-    ├── job-analysis.md
-    ├── company-research.md
-    ├── resume-engineering.md
-    ├── fact-provenance.md
-    ├── ats-validation.md
-    ├── cover-letter-guidelines.md
-    ├── application-form-guidelines.md
-    ├── portal-permissions.md
-    ├── security-boundaries.md
-    ├── approval-protocol.md
-    ├── interview-preparation.md
-    └── troubleshooting.md
+├── references/
+│   ├── operating-principles.md
+│   ├── job-analysis.md
+│   ├── company-research.md
+│   ├── resume-engineering.md
+│   ├── fact-provenance.md
+│   ├── ats-validation.md
+│   ├── cover-letter-guidelines.md
+│   ├── application-form-guidelines.md
+│   ├── application-answer-taxonomy.md
+│   ├── recruiter-communication.md
+│   ├── portal-permissions.md
+│   ├── security-boundaries.md
+│   ├── approval-protocol.md
+│   ├── interview-preparation.md
+│   └── troubleshooting.md
+├── workflows/
+│   ├── answer-application-questions.md
+│   └── recruiter-communication.md
+├── templates/
+│   ├── resume-profile-presets.md
+│   ├── application-answer-template.md
+│   └── recruiter-emails.md
+└── scripts/
+    └── inspect_pdf.py
 ```
 
 ---

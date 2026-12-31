@@ -28,12 +28,25 @@ EXPECTED_REFERENCES: tuple[str, ...] = (
     "ats-validation.md",
     "cover-letter-guidelines.md",
     "application-form-guidelines.md",
+    "application-answer-taxonomy.md",
+    "recruiter-communication.md",
     "portal-permissions.md",
     "security-boundaries.md",
     "approval-protocol.md",
     "interview-preparation.md",
     "troubleshooting.md",
 )
+EXPECTED_BUNDLE_FILES: tuple[str, ...] = (
+    "SKILL.md",
+    *(f"references/{name}" for name in EXPECTED_REFERENCES),
+    "workflows/answer-application-questions.md",
+    "workflows/recruiter-communication.md",
+    "templates/application-answer-template.md",
+    "templates/recruiter-emails.md",
+    "templates/resume-profile-presets.md",
+    "scripts/inspect_pdf.py",
+)
+EXPECTED_FILE_COUNT = len(EXPECTED_BUNDLE_FILES)
 
 
 def _parse_frontmatter(markdown: str) -> tuple[dict, str]:
@@ -117,7 +130,7 @@ def test_installer_dry_run_does_not_create_files(tmp_path: Path) -> None:
     summary = install_skill("all", scope="project", project_dir=tmp_path, dry_run=True)
     assert summary.dry_run is True
     assert len(summary.targets) == 3
-    expected_count = 1 + len(EXPECTED_REFERENCES)
+    expected_count = EXPECTED_FILE_COUNT
     for item in summary.targets:
         assert item.status == "would_install"
         assert item.file_count == expected_count
@@ -135,7 +148,7 @@ def test_installer_single_target_parity(tmp_path: Path, target: str) -> None:
     dest = tmp_path / TARGET_RELATIVE_DIRS[target]  # type: ignore[index]
     assert Path(item.destination) == dest
     assert item.status == "installed"
-    assert item.file_count == 1 + len(EXPECTED_REFERENCES)
+    assert item.file_count == EXPECTED_FILE_COUNT
 
     for rel in item.files:
         src_bytes = (CANONICAL_SKILL_DIR / rel).read_bytes()
@@ -160,7 +173,7 @@ def test_installer_all_replaces_stale_files_cleanly(tmp_path: Path) -> None:
 
     # Explicit force=True replaces stale files cleanly
     summary = install_skill("all", scope="project", project_dir=tmp_path, force=True)
-    assert summary.total_files_synced == 3 * (1 + len(EXPECTED_REFERENCES))
+    assert summary.total_files_synced == 3 * EXPECTED_FILE_COUNT
     for item in summary.targets:
         assert item.status == "installed"
         assert item.conflicting_files == ()
@@ -194,7 +207,7 @@ def test_installer_protects_customized_skill_md_and_extra_files(tmp_path: Path) 
     forced = install_skill("codex", scope="project", project_dir=tmp_path, force=True)
     assert forced.targets[0].status == "installed"
     assert forced.targets[0].conflicting_files == ()
-    assert forced.total_files_synced == 1 + len(EXPECTED_REFERENCES)
+    assert forced.total_files_synced == EXPECTED_FILE_COUNT
     assert (dest / "SKILL.md").read_bytes() == (CANONICAL_SKILL_DIR / "SKILL.md").read_bytes()
     assert not extra_file.exists()
 
@@ -206,7 +219,7 @@ def test_installer_idempotent_when_up_to_date(tmp_path: Path) -> None:
     second = install_skill("claude", scope="project", project_dir=tmp_path)
     assert second.targets[0].status == "already_up_to_date"
     assert second.targets[0].conflicting_files == ()
-    assert second.total_files_synced == 1 + len(EXPECTED_REFERENCES)
+    assert second.total_files_synced == EXPECTED_FILE_COUNT
 
 
 def test_cli_install_skills_conflict_and_force_flags(
@@ -265,7 +278,7 @@ def test_installer_user_scope_and_cli_json(tmp_path: Path, capsys: pytest.Captur
     captured = json.loads(capsys.readouterr().out)
     assert captured["skill"] == "applyforge"
     assert len(captured["targets"]) == 3
-    assert captured["total_files_synced"] == 3 * (1 + len(EXPECTED_REFERENCES))
+    assert captured["total_files_synced"] == 3 * EXPECTED_FILE_COUNT
 
 
 def test_claude_plugin_manifests_and_guide() -> None:
