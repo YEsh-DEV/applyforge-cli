@@ -507,7 +507,12 @@ def inspect_url_form_fields(
     from core.policy import PortalAction, evaluate_portal_policy
 
     decision = evaluate_portal_policy(url, site_terms_verified=site_terms_verified)
-    if decision.action in (PortalAction.PREPARE_ONLY, PortalAction.NO_AUTOMATED_APPLY, PortalAction.STOP):
+    if decision.action in (
+        PortalAction.PREPARE_ONLY,
+        PortalAction.NO_AUTOMATED_APPLY,
+        PortalAction.MANUAL_HANDOFF,
+        PortalAction.STOP,
+    ):
         return {
             "blocked": True,
             "reason": decision.reason,
@@ -534,13 +539,14 @@ def inspect_url_form_fields(
 
         try:
             page.wait_for_selector("input, textarea, select", timeout=5000)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Form selector wait timed out safely: %s", exc)
 
         body_text = ""
         try:
             body_text = (page.inner_text("body") or "").lower()
-        except Exception:
+        except Exception as exc:
+            logger.debug("Body text read skipped safely: %s", exc)
             body_text = ""
         challenge_markers = (
             "cf-browser-verification",
