@@ -7,6 +7,12 @@ members = [
     "crates/store",
     "crates/sources",
     "crates/intelligence",
+    "crates/documents",
+    "crates/llm",
+    "crates/browser-client",
+    "crates/workflow",
+    "crates/cli",
+    "crates/mcp",
 ]
 
 [workspace.package]

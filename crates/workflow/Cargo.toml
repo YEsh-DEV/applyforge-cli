@@ -1,0 +1,27 @@
+[package]
+name = "applyforge-workflow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+applyforge-browser-client = { path = "../browser-client" }
+applyforge-documents = { path = "../documents" }
+applyforge-domain = { path = "../domain" }
+applyforge-intelligence = { path = "../intelligence" }
+applyforge-policy = { path = "../policy" }
+applyforge-profile = { path = "../profile" }
+applyforge-sources = { path = "../sources" }
+applyforge-store = { path = "../store" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
