@@ -1,8 +1,8 @@
 # ApplyForge Public Release Readiness Report
 
 **Branch:** `feat/public-distribution-skills-browser` (branched from `master` `a702c01`)  
-**Scope:** Public packaging & distribution, browser engine abstraction, canonical Agent Skills + installers, local storage security hardening, professional writing intelligence & visual PDF QA, `Get-hired` architecture & Rust migration blueprint, and full acceptance verification.  
-**Release boundaries:** No PyPI publish, no public hosting deployment, no new frontend, no production Rust rewrite yet, and zero live job portal submissions performed.
+**Scope:** Public packaging & distribution, browser engine abstraction, canonical Agent Skills + installers, local storage security hardening, professional writing intelligence & visual PDF QA, `Get-hired` architecture blueprint, and **Personal Dogfooding & Live ATS Validation Phase**.  
+**Release boundaries:** Public distribution & Rust migration are **paused pending 10–20 real personal dogfooding applications**; no PyPI publish, no public hosting deployment, no frontend, and zero live job portal submissions performed.
 
 ---
 
@@ -35,6 +35,7 @@
 | **Local Storage & Conflict Guards** | `core/workflow.py` (`restrict_local_permissions`), `core/skill_installer.py` (`--force`), `DATA_CONTRACT.md`, `tests/test_local_storage_security.py` |
 | **Writing Intelligence & Visual QA** | `core/form_schema.py` (14-category taxonomy), `core/ats_validation.py` (`validate_typography_and_dates`, `lint_human_voice`, `inspect_pdf_visual_layout`), `core/verifier.py`, `core/package_builder.py`, `core/latex_compiler.py`, `templates/latex/*.tex.j2`, `docs/PROFESSIONAL_WRITING_STANDARD.md`, `docs/DOCUMENT_QUALITY_STANDARD.md`, `tests/test_professional_writing_quality.py` |
 | **`Get-hired` Architecture & Rust Blueprint** | [GET_HIRED_TECHNICAL_STUDY.md](./GET_HIRED_TECHNICAL_STUDY.md), [SECURITY_MODEL_COMPARISON.md](./SECURITY_MODEL_COMPARISON.md), [API_FIRST_DISCOVERY_ARCHITECTURE.md](./API_FIRST_DISCOVERY_ARCHITECTURE.md), [RUST_MIGRATION_BLUEPRINT.md](./RUST_MIGRATION_BLUEPRINT.md), [PERFORMANCE_BENCHMARK_PLAN.md](./PERFORMANCE_BENCHMARK_PLAN.md) |
+| **Personal Dogfooding & Architecture** | [PERSONAL_DOGFOODING_REPORT.md](./PERSONAL_DOGFOODING_REPORT.md), [SYSTEM_ARCHITECTURE_GUIDE.md](./SYSTEM_ARCHITECTURE_GUIDE.md), `tests/test_personal_dogfooding_workflow.py` |
 
 Local non-committed candidate workspace files reside strictly in gitignored `profile/` paths (`0700`/`0600` permissions) with zero passwords, tokens, or personal data in Git or build archives.
 
@@ -48,7 +49,7 @@ Local non-committed candidate workspace files reside strictly in gitignored `pro
 | Type Check (`mypy`) | `.venv/bin/mypy config/settings.py bot/browser.py core/ db/database.py db/models.py providers/ cli.py mcp_server.py` | `Success: no issues found in 51 source files` (exit 0) |
 | Offline 12-Scenario Writing & Visual QA Evals | `NVIDIA_API_KEY="" GEMINI_API_KEY="" .venv/bin/pytest -q tests/test_professional_writing_quality.py` | `12 passed, 1 warning in 0.73s` (Scenarios A–L) |
 | `gevent` API & Coverage Suites (isolated process) | `NVIDIA_API_KEY="" GEMINI_API_KEY="" .venv/bin/pytest -q tests/test_api.py` and `tests/test_coverage_boost.py` | `58 passed in 1.27s` and `32 passed in 0.24s` |
-| Full Repository Run (66 non-gevent files of 68 total) | `NVIDIA_API_KEY="" GEMINI_API_KEY="" .venv/bin/pytest -q --ignore=tests/test_api.py --ignore=tests/test_coverage_boost.py` | **`1566 passed, 9 failed, 1 warning in 26.03s`** — `TestAppState::test_default_values` now passes inside the full suite; the only 9 failures are the exact pre-existing parent failures on `master` `a702c01` (`test_appliers_workday_ashby.py` x4, `test_intelligence.py` x1, `test_kb_config.py` x1, `test_kb_database.py` x1, `test_kb_integration.py` x1, `test_search_engines.py` x1) |
+| Full Repository Run (68 non-gevent files of 70 total) | `NVIDIA_API_KEY="" GEMINI_API_KEY="" .venv/bin/pytest -q --ignore=tests/test_api.py --ignore=tests/test_coverage_boost.py` | **`1597 passed, 9 failed, 1 warning`** (after logging fix in `bot/browser.py`) — `TestAppState::test_default_values` passes inside the full suite; the only 9 failures are the exact pre-existing parent failures on `master` `a702c01` (`test_appliers_workday_ashby.py` x4, `test_intelligence.py` x1, `test_kb_config.py` x1, `test_kb_database.py` x1, `test_kb_integration.py` x1, `test_search_engines.py` x1) |
 | Packaging, Wheel, Sdist & Clean Scratch Venv | `uv build --wheel --sdist` + archive content/purity assertion + clean `uv venv` outside repo (`applyforge --help`, `autoapply --help`, `applyforge doctor`, `applyforge-mcp` STDIO `initialize`) | **`applyforge-2.4.1-py3-none-any.whl` (`135` files), `applyforge-2.4.1.tar.gz` (`232` files), `ASSETS_AND_PURITY=OK`, `CLEAN_VENV_WHEEL_CLI_MCP=OK`** |
 | Visual PDF Inspection (Synthetic Samples) | `skills/applyforge/scripts/inspect_pdf.py --render` + `read_file` on rendered PNG pages (synthetic resume & cover letter) | `passed: true, warnings: [], errors: []`, single-page clean layout, matching candidate header + spacing verified after cover-letter header fix |
 
@@ -86,4 +87,4 @@ Target: deterministic local HTTP 5-field ATS form (`127.0.0.1`), `timeout=30000 
 3. **Pre-existing upstream failures:** The 9 legacy unit failures documented in §3 persist identically from parent `master` `a702c01`.
 4. **Rust migration status:** The `Get-hired` analysis and `R1`–`R6` Rust migration blueprint (`docs/RUST_MIGRATION_BLUEPRINT.md`) are design specifications only; zero production Rust crates are implemented in this branch.
 
-**Readiness Verdict:** **READY FOR PUBLIC CLI/MCP & AGENT-SKILL DISTRIBUTION (SUPERVISED LOCAL USE)**
+**Readiness Verdict:** **READY FOR PERSONAL DOGFOODING (SUPERVISED CLI/MCP; PUBLIC DISTRIBUTION & RUST REWRITE DEFERRED PENDING PILOT)**
