@@ -218,6 +218,7 @@ applyforge history
 | [Agent Skills Guide](docs/AGENT_SKILLS_GUIDE.md) | Canonical `skills/applyforge/`, installer, `.claude-plugin/`, Codex/Claude/OpenCode workflows |
 | [Browser Configuration](docs/BROWSER_CONFIGURATION.md) | Chromium/Chrome/Brave engines, profile isolation, Brave Shields note, local benchmarks |
 | [Architecture](docs/ARCHITECTURE.md) | Core/CLI/MCP boundaries, state machine, deterministic gates |
+| [Rust Migration Report](docs/RUST_MIGRATION_REPORT.md) | 12-crate Cargo workspace (`applyforge`, `applyforge-mcp`), Playwright sidecar, parity & test reports |
 | [Data Contract](DATA_CONTRACT.md) | System templates vs. gitignored candidate profile/facts/artifacts |
 | [Public Release Readiness](docs/PUBLIC_RELEASE_READINESS.md) | Release sprint verification, test counts, benchmarks, tested CLIs, remaining limits |
 | [Readiness Audit Report](docs/READINESS_AUDIT_REPORT.md) | Deep security boundary hardening & parent regression audit |

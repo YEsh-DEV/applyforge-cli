@@ -1,33 +1,36 @@
-# ApplyForge Rust Migration — Phase 0 Status Snapshot
+# ApplyForge Rust Migration — Final Status Snapshot
 
-**Branch:** `feat/rust-native-migration` (branched from local `master` `588e5d4`)  
-**Snapshot Date:** `2026-12-31`
+**Branch:** `feat/rust-native-migration` (branched from `master` `588e5d4`; `master` untouched)  
+**Verification Date:** `2026-12-31`
 
 ---
 
 ## 1. Local vs. Remote Git State
 
-- **Verified local `master` HEAD (`588e5d4`):** Matches `origin/master` after PR #16 merge (`feat/public-distribution-skills-browser`, 28 feature commits + merge commit).
-- **Working tree at branch creation:** Clean (`git status -s` empty).
-- **Local gitignored candidate workspace (`profile/`):** Holds candidate profile (`profile/profile.yaml`, `profile/answer-memory.yaml`, `profile/facts/*.yaml` with 13 facts / 27 verified / 3 unverified guard entries, `CANDIDATE_PROJECT_DOSSIER.md`, `APPLICATION_QA_PLAYBOOK.md`) protected with `0700`/`0600` POSIX permissions. Confirmed excluded by `.gitignore`.
-- **Backup verified:** Copied `/home/yesh/.autoapply/autoapply.db` (`1` tracked application row) to `/home/yesh/.autoapply/backups/autoapply.pre-rust-20261231.db` (`0600`), verified `PRAGMA integrity_check = ok`.
+- **Base `master` (`588e5d4`):** Untouched Python reference implementation and `origin/master` snapshot.
+- **Migration Branch (`feat/rust-native-migration`):** Holds the complete 12-crate Cargo workspace (`crates/*`), Node.js Playwright STDIO sidecar (`sidecar/playwright/index.mjs`), Phase 1–9 security & Playwright prefill integration suite (`crates/workflow/tests/security_and_prefill.rs`), 15-dimension Python-vs-Rust parity suite (`tests/rust_parity/test_python_rust_parity.py`), and release binaries built locally in `target/release/{applyforge,applyforge-mcp}` (gitignored).
+- **Pre-Migration Backup:** Verified backup `/home/yesh/.autoapply/backups/autoapply.pre-rust-20261231.db` (`0600`, `PRAGMA integrity_check = ok`, 1 application row).
+- **Private Data Hygiene:** `profile/`, `.env`, `target/`, `sidecar/playwright/node_modules/`, and generated resumes/cover letters remain gitignored; YAML & SQLite files enforce `0700`/`0600` POSIX permissions.
 
 ---
 
-## 2. Host Toolchain & Prerequisite Verification
+## 2. Host Toolchain & Runtime Dependencies
 
-| Tool | Status | Version / Path |
+| Component | Status | Notes |
 |---|---|---|
-| `rustc` | **Installed (`mise`)** | `rustc 1.101.0 (4fe83d837 2026-12-22)` |
-| `cargo` | **Installed (`mise`)** | `cargo 1.101.0 (6b5fa4792 2026-12-16)` |
-| `clippy` / `rustfmt` | **Installed (`mise`)** | `clippy 0.1.101` / `rustfmt 1.12.0-stable` |
-| `node` / `npm` | **Installed** | `v26.12.0` / `11.20.0` (Playwright Playwright cache `/home/yesh/.cache/ms-playwright/`) |
-| `pdftoppm` / `sqlite3` | **Installed** | `/usr/bin/pdftoppm`, `/usr/bin/sqlite3` |
-| `pdflatex` / `tectonic` | **Not installed** | Native TeX binaries absent; Rust workspace must render `.tex` from `templates/latex/*.tex.j2` and provide pure-Rust fallback PDF compilation cleanly while logging compiler identity accurately |
-| `rust-skills` (`leonardomso/rust-skills`) | **Installed** | `.agents/skills/rust-skills/`, `.claude/skills/rust-skills/`, `.opencode/skills/rust-skills/`, `~/.agents/skills/rust-skills/` |
+| Rust (`rustc` / `cargo`) | Installed via `mise` | `1.101.0`, zero `unsafe` (`#![forbid(unsafe_code)]` across workspace) |
+| Release Binaries | Built & Tested | `target/release/applyforge`, `target/release/applyforge-mcp` |
+| Python Dependencies in Rust Binaries | **Zero** | Verified `rg` scan; Python remains only in reference oracle `tests/` |
+| Node / Playwright Sidecar | Installed & Verified | `node v26.12.0`, `sidecar/playwright/index.mjs` (`SIDECAR_TESTS_OK=4/4`) |
+| Poppler (`pdftoppm`) | Installed & Verified | `/usr/bin/pdftoppm` (`120` DPI PNG inspection verified) |
+| Native TeX (`pdflatex` / `tectonic`) | Not Installed on Host | `.tex` files still rendered cleanly via `minijinja`; pure-Rust PDF 1.4 generator (`rust_pdf_fallback`) produces readable single-column PDFs and reports compiler identity accurately |
 
 ---
 
-## 3. Baseline Reference Oracle (Python)
+## 3. Readiness Category Checklist
 
-The existing Python runtime (`cli.py`, `mcp_server.py`, `core/*.py`, `bot/*.py`, `db/database.py`) remains unmodified on `master` (`588e5d4`, 1,687 passing tests across 70 files; 9 legacy upstream failures documented in `PUBLIC_RELEASE_READINESS.md`) and serves as the behavioral parity oracle during Phases 1–9.
+- **Compiled in Rust (Release + Debug):** All 12 workspace crates + `applyforge` + `applyforge-mcp`.
+- **Unit & Integration Tested:** 18/18 Rust workspace tests + 4/4 Playwright sidecar tests + 1/1 15-dimension Python-vs-Rust parity test.
+- **Live Network Tested (Non-Mutating):** Public Greenhouse board discovery (`greenhouse:stripe`) via `target/release/applyforge search`.
+- **Live Visual QA Tested:** Isolated `dry-run` `apply` session -> `.tex` + `.pdf` + `pdftoppm` PNG render inspection.
+- **Live Employer Application Submission:** Intentionally not performed; Stage C remains strictly manual/human-approved per policy.
