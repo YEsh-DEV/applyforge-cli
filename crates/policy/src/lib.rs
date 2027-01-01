@@ -78,6 +78,14 @@ fn sort_json(val: &Value) -> Value {
     }
 }
 
+fn host_matches_domain(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+fn host_is_indeed(host: &str) -> bool {
+    host.starts_with("indeed.") || host.contains(".indeed.")
+}
+
 #[must_use]
 pub fn resolve_portal_name(url_str: &str, platform: Option<&str>) -> String {
     let plat_l = platform.unwrap_or("").trim().to_ascii_lowercase();
@@ -86,36 +94,43 @@ pub fn resolve_portal_name(url_str: &str, platform: Option<&str>) -> String {
         .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
         .unwrap_or_default();
 
-    if host.contains("linkedin.com") || plat_l == "linkedin" {
+    if host_matches_domain(&host, "linkedin.com") || plat_l == "linkedin" {
         return "linkedin".to_owned();
     }
-    if host.contains("naukri.com") || plat_l == "naukri" {
+    if host_matches_domain(&host, "naukri.com") || plat_l == "naukri" {
         return "naukri".to_owned();
     }
-    if host.contains("indeed.") || plat_l == "indeed" {
+    if host_is_indeed(&host) || plat_l == "indeed" {
         return "indeed".to_owned();
     }
-    if host.contains("internshala.com") || plat_l == "internshala" {
+    if host_matches_domain(&host, "internshala.com") || plat_l == "internshala" {
         return "internshala".to_owned();
     }
-    if host.contains("greenhouse.io") || url_str.contains("gh_jid=") || plat_l == "greenhouse" {
+    if host_matches_domain(&host, "greenhouse.io")
+        || url_str.contains("gh_jid=")
+        || plat_l == "greenhouse"
+    {
         return "greenhouse".to_owned();
     }
-    if host.contains("lever.co") || plat_l == "lever" {
+    if host_matches_domain(&host, "lever.co") || plat_l == "lever" {
         return "lever".to_owned();
     }
-    if host.contains("ashbyhq.com") || plat_l == "ashby" {
+    if host_matches_domain(&host, "ashbyhq.com") || plat_l == "ashby" {
         return "ashby".to_owned();
     }
-    if host.contains("workday") || plat_l == "workday" {
+    if host_matches_domain(&host, "myworkdayjobs.com")
+        || host_matches_domain(&host, "workday.com")
+        || host_matches_domain(&host, "myworkdaysite.com")
+        || plat_l == "workday"
+    {
         return "workday".to_owned();
     }
-    if host.contains("workable.com") || plat_l == "workable" {
+    if host_matches_domain(&host, "workable.com") || plat_l == "workable" {
         return "workable".to_owned();
     }
-    if host.contains("tally.so")
-        || host.contains("forms.cloud.microsoft")
-        || host.contains("recruit41.com")
+    if host_matches_domain(&host, "tally.so")
+        || host_matches_domain(&host, "forms.cloud.microsoft")
+        || host_matches_domain(&host, "recruit41.com")
         || plat_l == "web_ats"
     {
         return "web_ats".to_owned();
@@ -545,6 +560,18 @@ mod tests {
             )
             .action,
             PortalAction::Stop
+        );
+        assert_eq!(
+            resolve_portal_name("https://greenhouse.io.evil.example/jobs/1", None),
+            "unknown"
+        );
+        assert_eq!(
+            resolve_portal_name("https://in.indeed.com/viewjob?jk=abc", None),
+            "indeed"
+        );
+        assert_eq!(
+            resolve_portal_name("https://proofpoint.wd5.myworkdayjobs.com/en-US/job/1", None),
+            "workday"
         );
     }
 
