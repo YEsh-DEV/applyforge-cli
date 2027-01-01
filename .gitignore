@@ -32,8 +32,11 @@ profile/cover_letters/
 profile/*.yaml
 !profile/*.example.yaml
 profile/*.md
+profile/*.tex
 profile/facts/*.yaml
 !profile/facts/*.example.yaml
+resume.tex
+Yeshwanth_Resume*.pdf
 applications/
 data/
 logs/
@@ -69,6 +72,13 @@ electron/dist/
 .agents/skills/applyforge/
 .claude/skills/applyforge/
 .opencode/skills/applyforge/
+.agents/skills/rust-skills/
+.claude/skills/rust-skills/
+.opencode/skills/rust-skills/
+
+# Rust build artifacts & Node Playwright sidecar dependencies
+/target/
+sidecar/playwright/node_modules/
 
 # Claude Code memory (session-specific)
 .claude/projects/

@@ -241,6 +241,21 @@ Add to `~/.config/opencode/opencode.json`:
 
 ---
 
+### Rust Native Runtime (`feat/rust-native-migration`)
+
+When building the dependency-free Rust CLI and STDIO MCP binaries alongside the Playwright sidecar:
+
+```bash
+cargo build --release
+cd sidecar/playwright && npm ci && cd ../..
+
+# Point Claude Code / Codex / OpenCode MCP at the compiled Rust server:
+# target/release/applyforge-mcp
+./target/release/applyforge doctor
+```
+
+---
+
 ## 7. Architecture Roadmap Notes
 
 ### Optional Local Review Dashboard (Planned)

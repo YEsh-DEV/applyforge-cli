@@ -96,4 +96,12 @@ Open the URL in your regular browser, save the copied job description into `jd.t
 2. **Stage B Pre-Submit Assisted Prefill Driver (`--prefill-only`):** Extend `inspect_url_form_fields` into an explicit "fill permitted text/select/file inputs in visible Chromium and pause before clicking Submit" mode with DOM `review_token` binding (adapted from `Get-hired`'s sidecar pattern) so users can inspect prefilled forms live in Chromium before clicking Submit themselves.
 3. **Chronological Resume Bullet Ordering & Length Guard:** Sort experience/project subsections by parsed end-date (`Present` / latest year descending) in `build_grounded_resume_and_cover_letter`, and trim/flag FactBank claims `>260` characters so generated bullets never wrap past 2 lines.
 4. **TeX Environment & First-Class Ashby/Workday Question APIs:** Install `pdflatex` / TinyTeX on primary dev hosts for publication-grade typography and expand `fetch_public_ats_questions` for Ashby/Workday public GraphQL/REST endpoints to eliminate unnecessary browser launches.
-5. **Measured Performance & Selective Rust Phase R1 (Deferred):** After 10–20+ real applications confirm workflow stability, revisit [RUST_MIGRATION_BLUEPRINT.md](./RUST_MIGRATION_BLUEPRINT.md) strictly on measured bottlenecks using [PERFORMANCE_BENCHMARK_PLAN.md](./PERFORMANCE_BENCHMARK_PLAN.md).
+5. **Measured Performance & Selective Rust Phase R1 (Implemented in `feat/rust-native-migration`):** Implemented as the full 12-crate Cargo workspace (`target/release/applyforge`, `target/release/applyforge-mcp`) paired with `sidecar/playwright/index.mjs`.
+
+---
+
+## 5. Rust Native Workspace Architecture (`feat/rust-native-migration`)
+
+- **Rust 12-Crate Runtime:** `target/release/applyforge` (CLI) and `target/release/applyforge-mcp` (17-tool STDIO MCP) implement domain schemas, policy gates, SQLite WAL persistence, Fit Gate, grounded document synthesis, deterministic verifier, PII-stripped LLM fallback (`APPLYFORGE_ALLOW_REMOTE_LLM=true`), and workflow orchestration with zero Python runtime dependencies (`#![forbid(unsafe_code)]`).
+- **Node Playwright STDIO Sidecar (`sidecar/playwright/index.mjs`):** Executes isolated Chromium `inspect` and `--prefill-only` actions (`never_click_submit: true`, `submitted: false`), enforced behind Rust `evaluate_portal_policy` and SHA-256 `FormReviewToken` verification.
+- **Full Migration Docs:** See [RUST_MIGRATION_REPORT.md](RUST_MIGRATION_REPORT.md), [RUST_FEATURE_PARITY_MATRIX.md](RUST_FEATURE_PARITY_MATRIX.md), and [RUST_TEST_REPORT.md](RUST_TEST_REPORT.md).
