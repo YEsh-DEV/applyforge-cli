@@ -44,6 +44,10 @@ pub struct BrowserInspectResponse {
     pub submitted: bool,
 }
 
+fn host_matches_domain(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
 #[must_use]
 pub fn route_form_url(raw_url: &str) -> String {
     let Ok(mut parsed) = Url::parse(raw_url) else {
@@ -52,11 +56,11 @@ pub fn route_form_url(raw_url: &str) -> String {
     let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
     let path = parsed.path().trim_end_matches('/').to_owned();
     let depth = path.split('/').filter(|s| !s.is_empty()).count();
-    if host.contains("lever.co") && depth >= 2 && !path.ends_with("/apply") {
+    if host_matches_domain(&host, "lever.co") && depth >= 2 && !path.ends_with("/apply") {
         parsed.set_path(&format!("{path}/apply"));
         return parsed.to_string();
     }
-    if host.contains("ashbyhq.com") && depth >= 2 && !path.ends_with("/application") {
+    if host_matches_domain(&host, "ashbyhq.com") && depth >= 2 && !path.ends_with("/application") {
         parsed.set_path(&format!("{path}/application"));
         return parsed.to_string();
     }
@@ -262,5 +266,25 @@ mod tests {
         assert!(res.blocked);
         assert_eq!(res.action, "prepare_only");
         assert!(!res.submitted);
+    }
+
+    #[test]
+    fn routes_lever_and_ashby_form_urls_by_domain_suffix() {
+        assert_eq!(
+            route_form_url("https://jobs.lever.co/acme/1234?lever-source=test"),
+            "https://jobs.lever.co/acme/1234/apply?lever-source=test"
+        );
+        assert_eq!(
+            route_form_url("https://jobs.lever.co/acme/1234/apply"),
+            "https://jobs.lever.co/acme/1234/apply"
+        );
+        assert_eq!(
+            route_form_url("https://jobs.ashbyhq.com/acme/abcd"),
+            "https://jobs.ashbyhq.com/acme/abcd/application"
+        );
+        assert_eq!(
+            route_form_url("https://lever.co.evil.example/acme/1234"),
+            "https://lever.co.evil.example/acme/1234"
+        );
     }
 }
