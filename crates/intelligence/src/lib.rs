@@ -425,6 +425,14 @@ pub fn classify_scam(title: &str, description: &str, apply_url: &str) -> ScamCla
     }
 }
 
+fn host_matches_domain(host: &str, domain: &str) -> bool {
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+fn host_has_brand_tld(host: &str, brand: &str) -> bool {
+    host.starts_with(&format!("{brand}.")) || host.contains(&format!(".{brand}."))
+}
+
 #[must_use]
 pub fn classify_source_tier(source_url: &str, official_domain: &str) -> SourceTier {
     let host = Url::parse(source_url)
@@ -432,18 +440,19 @@ pub fn classify_source_tier(source_url: &str, official_domain: &str) -> SourceTi
         .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
         .unwrap_or_default();
     let dom = official_domain.trim().to_ascii_lowercase();
-    if !dom.is_empty() && (host == dom || host.ends_with(&format!(".{dom}"))) {
+    if !dom.is_empty() && host_matches_domain(&host, &dom) {
         return SourceTier::Official;
     }
-    if ["glassdoor", "ambitionbox", "blind", "reddit"]
-        .iter()
-        .any(|s| host.contains(s))
+    if host_has_brand_tld(&host, "glassdoor")
+        || host_matches_domain(&host, "ambitionbox.com")
+        || host_matches_domain(&host, "teamblind.com")
+        || host_matches_domain(&host, "reddit.com")
     {
         return SourceTier::EmployeeOpinion;
     }
     if ["wikipedia.org", "sec.gov", "techcrunch.com"]
         .iter()
-        .any(|s| host.contains(s))
+        .any(|s| host_matches_domain(&host, s))
     {
         return SourceTier::Independent;
     }
@@ -817,5 +826,29 @@ mod tests {
             None,
         );
         assert_eq!(intern_fit.matched_requirements, vec!["Java", "C++"]);
+    }
+
+    #[test]
+    fn classifies_source_tiers_without_spoofed_substring_matches() {
+        assert_eq!(
+            classify_source_tier("https://careers.acme.com/about", "acme.com"),
+            SourceTier::Official
+        );
+        assert_eq!(
+            classify_source_tier("https://en.wikipedia.org/wiki/Acme", "acme.com"),
+            SourceTier::Independent
+        );
+        assert_eq!(
+            classify_source_tier("https://www.glassdoor.co.in/Reviews", "acme.com"),
+            SourceTier::EmployeeOpinion
+        );
+        assert_eq!(
+            classify_source_tier("https://wikipedia.org.evil.example/wiki", "acme.com"),
+            SourceTier::Unverified
+        );
+        assert_eq!(
+            classify_source_tier("https://myblindblog.example/post", "acme.com"),
+            SourceTier::Unverified
+        );
     }
 }
