@@ -74,3 +74,30 @@ jobs:
           # Audit only third-party deps (exclude local autoapply package)
           pip freeze --exclude autoapply > /tmp/audit-reqs.txt
           pip-audit --strict --desc on --ignore-vuln PYSEC-0 -r /tmp/audit-reqs.txt
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright sidecar dependencies
+        run: |
+          npm ci --prefix sidecar/playwright
+          npx --prefix sidecar/playwright playwright install --with-deps chromium
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
