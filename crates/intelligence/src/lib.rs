@@ -187,6 +187,43 @@ pub fn find_duplicate(candidate: &JobIdentity, existing: &[(i64, JobIdentity)]) 
 }
 
 /// Deterministic weighted Fit Gate: S = 0.30K + 0.25P + 0.20E + 0.15R + 0.10L.
+fn is_internship_title(title: &str) -> bool {
+    title
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|tok| !tok.is_empty())
+        .any(|tok| {
+            matches!(
+                tok,
+                "intern" | "interns" | "internship" | "internships" | "co-op" | "coop"
+            )
+        })
+}
+
+fn has_term_boundary(haystack_lower: &str, term_lower: &str) -> bool {
+    if term_lower.is_empty() {
+        return false;
+    }
+    for (idx, _) in haystack_lower.match_indices(term_lower) {
+        let prev_ok = haystack_lower[..idx]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_ascii_alphanumeric());
+        let after = &haystack_lower[idx + term_lower.len()..];
+        let next_ch = after.chars().next();
+        let next_ok = match next_ch {
+            None => true,
+            Some(c) if c.is_ascii_alphanumeric() => false,
+            Some('+' | '#') if term_lower == "c" => false,
+            Some(_) => true,
+        };
+        if prev_ok && next_ok {
+            return true;
+        }
+    }
+    false
+}
+
 #[must_use]
 pub fn assess_fit(
     title: &str,
@@ -209,13 +246,14 @@ pub fn assess_fit(
     let mut hard_blockers = Vec::new();
 
     // Must-have check: PhD requirement or >2 years required experience when grad year >2026
+    let is_intern = is_internship_title(title);
     if desc_l.contains("currently enrolled in a phd") || desc_l.contains("phd candidate") {
         hard_blockers.push("Job specifies PhD candidate requirement".to_owned());
     }
     if let Some(cap) = YEARS_RE.captures(description)
         && let Ok(yrs) = cap[1].parse::<u32>()
         && yrs >= 3
-        && !title_l.contains("intern")
+        && !is_intern
     {
         missing.push(format!("Requires {yrs}+ years experience"));
     }
@@ -223,8 +261,10 @@ pub fn assess_fit(
     // Skill / keyword matching (K = 0.30)
     let mut skill_hits = 0usize;
     for sk in candidate_skills {
-        let skl = sk.to_ascii_lowercase();
-        if !skl.is_empty() && (desc_l.contains(&skl) || title_l.contains(&skl)) {
+        let skl = sk.trim().to_ascii_lowercase();
+        if !skl.is_empty()
+            && (has_term_boundary(&desc_l, &skl) || has_term_boundary(&title_l, &skl))
+        {
             skill_hits += 1;
             matched.push(sk.clone());
         }
@@ -238,11 +278,10 @@ pub fn assess_fit(
     };
 
     // Role / level fit (P = 0.25)
-    let p_score = if [
-        "intern", "software", "backend", "engineer", "ai", "ml", "data",
-    ]
-    .iter()
-    .any(|kw| title_l.contains(kw))
+    let p_score = if is_intern
+        || ["software", "backend", "engineer", "ai", "ml", "data"]
+            .iter()
+            .any(|kw| has_term_boundary(&title_l, kw))
     {
         95.0
     } else {
@@ -749,5 +788,34 @@ mod tests {
         let m = find_duplicate(&cand, &existing);
         assert!(m.is_duplicate);
         assert_eq!(m.matched_application_id, Some(7));
+    }
+
+    #[test]
+    fn matches_skills_and_internships_on_word_boundaries() {
+        let skills = vec!["Java".into(), "Go".into(), "R".into(), "C++".into()];
+        let fit = assess_fit(
+            "Senior Internal Auditor",
+            "Requires 5+ years experience with React and JavaScript.",
+            "Remote",
+            None,
+            &skills,
+            None,
+        );
+        assert!(fit.matched_requirements.is_empty());
+        assert!(
+            fit.missing_requirements
+                .iter()
+                .any(|m| m.contains("5+ years"))
+        );
+
+        let intern_fit = assess_fit(
+            "Backend Intern",
+            "Build distributed microservices in Java and C++.",
+            "Hyderabad",
+            None,
+            &skills,
+            None,
+        );
+        assert_eq!(intern_fit.matched_requirements, vec!["Java", "C++"]);
     }
 }
