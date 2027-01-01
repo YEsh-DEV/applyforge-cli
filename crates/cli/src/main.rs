@@ -186,6 +186,8 @@ struct HistoryArgs {
     platform: Option<String>,
     #[arg(long, default_value_t = 25)]
     limit: usize,
+    #[arg(long, help = "Print application history as formatted JSON")]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -347,6 +349,7 @@ fn run_doctor() -> Result<()> {
         if db_path.exists() { "OK" } else { "NEW" },
         db_path.display()
     );
+    println!("Data Directory   : {}", data_dir.display());
     Ok(())
 }
 
@@ -562,6 +565,10 @@ fn main() -> Result<()> {
                 args.platform.as_deref(),
                 args.limit,
             )?;
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&rows)?);
+                return Ok(());
+            }
             println!(
                 "{:<4} {:<11} {:<5} {:<16} {:<24} Title @ Company",
                 "ID", "Platform", "Score", "Status", "Workflow"
