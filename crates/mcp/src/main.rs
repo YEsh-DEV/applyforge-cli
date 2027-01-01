@@ -26,69 +26,206 @@ fn open_store() -> Result<SqliteStore> {
     Ok(SqliteStore::open(db_path)?)
 }
 
+fn tool_schema(properties: Value, required: &[&str]) -> Value {
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": true
+    })
+}
+
 fn tool_definitions() -> Value {
-    let names = [
+    let specs: Vec<(&str, &str, Value)> = vec![
         (
             "job_get_context",
             "Get verified non-secret candidate profile & FactBank summary",
+            tool_schema(json!({}), &[]),
         ),
         (
             "job_check_policy",
             "Evaluate portal policy and safety boundaries",
+            tool_schema(
+                json!({
+                    "url": { "type": "string" },
+                    "platform": { "type": "string" },
+                    "site_terms_verified": { "type": "boolean" }
+                }),
+                &["url"],
+            ),
         ),
         (
             "job_search_public_ats",
             "Search public Greenhouse/Lever/Ashby boards",
+            tool_schema(
+                json!({
+                    "boards": { "type": "array", "items": { "type": "string" } },
+                    "limit": { "type": "integer" }
+                }),
+                &["boards"],
+            ),
         ),
         (
             "job_fetch_url",
             "Fetch public posting and isolate external text",
+            tool_schema(json!({ "url": { "type": "string" } }), &["url"]),
         ),
-        ("job_check_liveness", "Check job posting HTTP liveness"),
+        (
+            "job_check_liveness",
+            "Check job posting HTTP liveness",
+            tool_schema(json!({ "url": { "type": "string" } }), &["url"]),
+        ),
         (
             "job_render_latex_package",
             "Render Markdown resume & cover letter to .tex and PDF",
+            tool_schema(
+                json!({
+                    "company": { "type": "string" },
+                    "title": { "type": "string" },
+                    "resume_markdown": { "type": "string" },
+                    "cover_letter_text": { "type": "string" },
+                    "template": { "type": "string" },
+                    "job_id": { "type": "integer" }
+                }),
+                &["company", "title", "resume_markdown"],
+            ),
         ),
         (
             "job_tailor_with_api",
             "Generate tailored draft via remote LLM (requires consent, PII-stripped)",
+            tool_schema(
+                json!({
+                    "job_title": { "type": "string" },
+                    "company": { "type": "string" },
+                    "jd_text": { "type": "string" }
+                }),
+                &["job_title", "company", "jd_text"],
+            ),
         ),
         (
             "job_answer_question",
             "Answer screening question using approved profile/answer-memory",
+            tool_schema(json!({ "question": { "type": "string" } }), &["question"]),
         ),
         (
             "job_track_application",
             "Track manual application history without spoofing workflow states",
+            tool_schema(
+                json!({
+                    "external_id": { "type": "string" },
+                    "platform": { "type": "string" },
+                    "job_title": { "type": "string" },
+                    "company": { "type": "string" },
+                    "location": { "type": "string" },
+                    "apply_url": { "type": "string" },
+                    "match_score": { "type": "integer" },
+                    "status": { "type": "string" }
+                }),
+                &["job_title", "company", "apply_url"],
+            ),
         ),
         (
             "job_list_applications",
             "List tracked applications from SQLite",
+            tool_schema(json!({ "limit": { "type": "integer" } }), &[]),
         ),
         (
             "job_analyze",
             "Analyze URL/JD and transition NEW -> ANALYZED",
+            tool_schema(
+                json!({
+                    "url": { "type": "string" },
+                    "title": { "type": "string" },
+                    "company": { "type": "string" },
+                    "description": { "type": "string" },
+                    "location": { "type": "string" },
+                    "platform": { "type": "string" },
+                    "requisition_id": { "type": "string" },
+                    "check_liveness": { "type": "boolean" }
+                }),
+                &["url"],
+            ),
         ),
-        ("job_score", "Evaluate deterministic Fit Gate"),
-        ("job_research", "Run source-tiered employer research"),
-        ("job_prepare", "Prepare verified document package"),
-        ("job_verify", "Verify documents & PDF readability"),
+        (
+            "job_score",
+            "Evaluate deterministic Fit Gate",
+            tool_schema(
+                json!({
+                    "application_id": { "type": "integer" },
+                    "description": { "type": "string" }
+                }),
+                &["application_id"],
+            ),
+        ),
+        (
+            "job_research",
+            "Run source-tiered employer research",
+            tool_schema(
+                json!({
+                    "company": { "type": "string" },
+                    "official_domain": { "type": "string" },
+                    "target_role": { "type": "string" },
+                    "fetch_live": { "type": "boolean" }
+                }),
+                &["company"],
+            ),
+        ),
+        (
+            "job_prepare",
+            "Prepare verified document package",
+            tool_schema(
+                json!({
+                    "application_id": { "type": "integer" },
+                    "resume_markdown": { "type": "string" },
+                    "cover_letter_text": { "type": "string" },
+                    "template": { "type": "string" }
+                }),
+                &["application_id", "resume_markdown"],
+            ),
+        ),
+        (
+            "job_verify",
+            "Verify documents & PDF readability",
+            tool_schema(
+                json!({
+                    "application_id": { "type": "integer" },
+                    "resume_markdown": { "type": "string" },
+                    "cover_letter_text": { "type": "string" }
+                }),
+                &["application_id", "resume_markdown"],
+            ),
+        ),
         (
             "job_form",
             "Classify form fields and prepare non-sensitive drafts",
+            tool_schema(
+                json!({
+                    "application_id": { "type": "integer" },
+                    "raw_fields": { "type": "array" }
+                }),
+                &["application_id", "raw_fields"],
+            ),
         ),
         (
             "job_review",
             "Review package & record optional SHA-256 human approval",
+            tool_schema(
+                json!({
+                    "application_id": { "type": "integer" },
+                    "proposed_answers": { "type": "object" },
+                    "approve": { "type": "boolean" }
+                }),
+                &["application_id"],
+            ),
         ),
     ];
-    let tools: Vec<Value> = names
-        .iter()
-        .map(|(n, desc)| {
+    let tools: Vec<Value> = specs
+        .into_iter()
+        .map(|(n, desc, schema)| {
             json!({
                 "name": n,
                 "description": desc,
-                "inputSchema": { "type": "object", "properties": {}, "additionalProperties": true }
+                "inputSchema": schema
             })
         })
         .collect();
@@ -460,6 +597,12 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["name"], "applyforge-mcp");
         let list = handle_rpc_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
             .expect("resp");
-        assert_eq!(list["result"]["tools"].as_array().expect("arr").len(), 17);
+        let tools = list["result"]["tools"].as_array().expect("arr");
+        assert_eq!(tools.len(), 17);
+        let analyze = tools
+            .iter()
+            .find(|t| t["name"] == "job_analyze")
+            .expect("job_analyze");
+        assert!(analyze["inputSchema"]["properties"]["url"].is_object());
     }
 }
