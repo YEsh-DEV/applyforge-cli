@@ -106,9 +106,23 @@ pub fn parse_ats_board_spec(spec: &str) -> Option<(String, String)> {
 }
 
 #[must_use]
+pub fn is_internship_title(title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|tok| !tok.is_empty())
+        .any(|tok| {
+            matches!(
+                tok,
+                "intern" | "interns" | "internship" | "internships" | "co-op" | "coop"
+            )
+        })
+}
+
+#[must_use]
 pub fn matches_search_filter(title: &str, location: &str, filter: &SearchFilter) -> bool {
     let title_l = title.to_ascii_lowercase();
-    if filter.internship_only && !title_l.contains("intern") {
+    if filter.internship_only && !is_internship_title(title) {
         return false;
     }
     if !filter.titles.is_empty() {
@@ -827,6 +841,21 @@ mod tests {
         };
         assert!(matches_search_filter(
             "Software Engineer Intern",
+            "Remote",
+            &filter
+        ));
+        assert!(matches_search_filter(
+            "Software Engineer Internship",
+            "Remote",
+            &filter
+        ));
+        assert!(!matches_search_filter(
+            "Senior Internal Auditor",
+            "Remote",
+            &filter
+        ));
+        assert!(!matches_search_filter(
+            "International Software Engineer",
             "Remote",
             &filter
         ));
