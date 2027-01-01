@@ -916,4 +916,133 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn filters_dogfooding_logs_redacts_secrets_and_orders_events() {
+        let dir = tempdir().expect("tmp");
+        let store = SqliteStore::open(dir.path().join("logs.db")).expect("open");
+        let app1 = store
+            .save_application(&NewApplication {
+                external_id: "ext-a",
+                platform: "greenhouse",
+                job_title: "SWE Intern",
+                company: "Acme",
+                location: "Remote",
+                apply_url: "https://boards.greenhouse.io/acme/jobs/1",
+                match_score: 91,
+                status: "discovered",
+            })
+            .expect("app1");
+        let app2 = store
+            .save_application(&NewApplication {
+                external_id: "ext-b",
+                platform: "ashby",
+                job_title: "AI Intern",
+                company: "Beta",
+                location: "Remote",
+                apply_url: "https://jobs.ashbyhq.com/beta/2",
+                match_score: 88,
+                status: "discovered",
+            })
+            .expect("app2");
+
+        store
+            .transition_application(
+                app1,
+                ApplicationState::Analyzed,
+                "cli:analyze",
+                Some("parsed"),
+                None,
+                None,
+            )
+            .expect("analyzed");
+        store
+            .transition_application(
+                app1,
+                ApplicationState::FitApproved,
+                "cli:score",
+                Some("fit"),
+                None,
+                None,
+            )
+            .expect("fit");
+
+        let events = store.list_application_events(app1).expect("events");
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["to_state"], "ANALYZED");
+        assert_eq!(events[1]["to_state"], "FIT_APPROVED");
+
+        store
+            .save_dogfooding_log(&DogfoodingLog {
+                id: None,
+                application_id: Some(app1),
+                job_url: "https://boards.greenhouse.io/acme/jobs/1".into(),
+                requisition_id: None,
+                company: "Acme".into(),
+                job_title: "SWE Intern".into(),
+                portal: "greenhouse".into(),
+                stage: "prepare".into(),
+                fit_decision: Some("strong_match".into()),
+                fit_score: Some(91),
+                research_sources_json: "[]".into(),
+                resume_md_path: None,
+                resume_pdf_path: None,
+                resume_sha256: None,
+                cover_letter_path: None,
+                cover_letter_sha256: None,
+                verification_passed: Some(true),
+                verification_summary: Some("ok".into()),
+                form_fields_json: "[]".into(),
+                approval_snapshot_sha256: None,
+                workflow_state: "DOCUMENTS_VERIFIED".into(),
+                submission_receipt: None,
+                failure_stage: Some("prefill".into()),
+                failure_root_cause: Some("failed using key nvapi-SECRETKEY1234567890".into()),
+                retry_safe: true,
+                user_intervention_required: false,
+                invalidates_previous_approval: false,
+                recovery_action: Some("retry later".into()),
+            })
+            .expect("log1");
+        store
+            .save_dogfooding_log(&DogfoodingLog {
+                id: None,
+                application_id: Some(app2),
+                job_url: "https://jobs.ashbyhq.com/beta/2".into(),
+                requisition_id: None,
+                company: "Beta".into(),
+                job_title: "AI Intern".into(),
+                portal: "ashby".into(),
+                stage: "analyze".into(),
+                fit_decision: None,
+                fit_score: None,
+                research_sources_json: "[]".into(),
+                resume_md_path: None,
+                resume_pdf_path: None,
+                resume_sha256: None,
+                cover_letter_path: None,
+                cover_letter_sha256: None,
+                verification_passed: None,
+                verification_summary: None,
+                form_fields_json: "[]".into(),
+                approval_snapshot_sha256: None,
+                workflow_state: "ANALYZED".into(),
+                submission_receipt: None,
+                failure_stage: None,
+                failure_root_cause: None,
+                retry_safe: true,
+                user_intervention_required: false,
+                invalidates_previous_approval: false,
+                recovery_action: None,
+            })
+            .expect("log2");
+
+        let app1_logs = store.list_dogfooding_logs(Some(app1), 10).expect("list");
+        assert_eq!(app1_logs.len(), 1);
+        let root_cause = app1_logs[0]
+            .failure_root_cause
+            .as_deref()
+            .unwrap_or_default();
+        assert!(!root_cause.contains("nvapi-SECRETKEY1234567890"));
+    }
 }
