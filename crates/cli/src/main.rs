@@ -70,11 +70,8 @@ enum Commands {
     Verify(VerifyArgs),
     /// Review and optionally record SHA-256 submission approval.
     Review(ReviewArgs),
-    /// Check liveness of discovered jobs in SQLite.
-    CheckLiveness {
-        #[arg(long, default_value_t = 20)]
-        limit: usize,
-    },
+    /// Check liveness of tracked jobs in SQLite.
+    CheckLiveness(CheckLivenessArgs),
     /// Print non-secret profile & fact summary as JSON.
     Context,
 }
@@ -258,6 +255,16 @@ struct ReviewArgs {
     approve: bool,
     #[arg(long)]
     answers_json: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct CheckLivenessArgs {
+    #[arg(long, default_value_t = 20)]
+    limit: usize,
+    #[arg(long, default_value = "discovered")]
+    status: String,
+    #[arg(long, help = "Print liveness results as formatted JSON")]
+    json: bool,
 }
 
 fn open_store() -> Result<SqliteStore> {
@@ -807,17 +814,38 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&snap)?);
             Ok(())
         }
-        Commands::CheckLiveness { limit } => {
+        Commands::CheckLiveness(args) => {
             let store = open_store()?;
-            for app in store.list_applications(Some("discovered"), None, limit)? {
+            let status_filter = if args.status.eq_ignore_ascii_case("all") {
+                None
+            } else {
+                Some(args.status.as_str())
+            };
+            let mut report = Vec::new();
+            for app in store.list_applications(status_filter, None, args.limit)? {
                 let res = check_job_liveness(&app.apply_url);
                 if res.status == "closed" {
                     store.update_status(app.id, "closed", Some(&res.reason))?;
                 }
-                println!(
-                    "#{} {} @ {} -> {} ({})",
-                    app.id, app.job_title, app.company, res.status, res.reason
-                );
+                if args.json {
+                    report.push(serde_json::json!({
+                        "application_id": app.id,
+                        "job_title": app.job_title,
+                        "company": app.company,
+                        "url": app.apply_url,
+                        "status": res.status,
+                        "vendor": res.vendor,
+                        "reason": res.reason,
+                    }));
+                } else {
+                    println!(
+                        "#{} {} @ {} -> {} ({})",
+                        app.id, app.job_title, app.company, res.status, res.reason
+                    );
+                }
+            }
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
             }
             Ok(())
         }
