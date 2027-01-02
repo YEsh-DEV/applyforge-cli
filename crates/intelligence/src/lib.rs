@@ -75,7 +75,19 @@ pub fn canonicalize_url(raw: &str) -> String {
         .query_pairs()
         .filter(|(k, _)| {
             let kl = k.to_ascii_lowercase();
-            !kl.starts_with("utm_") && !matches!(kl.as_str(), "ref" | "src" | "source" | "gh_src")
+            !kl.starts_with("utm_")
+                && !matches!(
+                    kl.as_str(),
+                    "ref"
+                        | "src"
+                        | "source"
+                        | "gh_src"
+                        | "lever-source"
+                        | "trk"
+                        | "trackingid"
+                        | "fbclid"
+                        | "gclid"
+                )
         })
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
@@ -849,6 +861,20 @@ mod tests {
         assert_eq!(
             classify_source_tier("https://myblindblog.example/post", "acme.com"),
             SourceTier::Unverified
+        );
+    }
+
+    #[test]
+    fn canonicalize_url_strips_tracking_noise_and_keeps_requisition_params() {
+        assert_eq!(
+            canonicalize_url(
+                "https://jobs.lever.co/acme/1234/?lever-source=LinkedIn&utm_medium=social&trk=abc"
+            ),
+            "https://jobs.lever.co/acme/1234"
+        );
+        assert_eq!(
+            canonicalize_url("https://acme.com/careers?gh_jid=9988&gh_src=board&gclid=xyz/"),
+            "https://acme.com/careers?gh_jid=9988"
         );
     }
 }
