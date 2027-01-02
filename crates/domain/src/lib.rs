@@ -527,3 +527,49 @@ pub struct WorkflowFailure {
     pub invalidates_previous_approval: bool,
     pub recovery_action: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrips_application_states_and_portal_actions() {
+        let states = [
+            ApplicationState::New,
+            ApplicationState::Analyzed,
+            ApplicationState::FitApproved,
+            ApplicationState::DocumentsGenerated,
+            ApplicationState::DocumentsVerified,
+            ApplicationState::HumanReview,
+            ApplicationState::ApplicationReady,
+            ApplicationState::HumanSubmissionApproval,
+            ApplicationState::SubmissionAttempted,
+            ApplicationState::Confirmed,
+            ApplicationState::Unknown,
+            ApplicationState::Failed,
+        ];
+        for st in states {
+            let label = st.as_str();
+            assert_eq!(ApplicationState::parse(label), Some(st));
+            assert_eq!(
+                ApplicationState::parse(&format!("  {} ", label.to_ascii_lowercase())),
+                Some(st)
+            );
+        }
+        assert_eq!(ApplicationState::parse("NOT_A_STATE"), None);
+
+        let decision = PolicyDecision {
+            portal: "greenhouse".into(),
+            action: PortalAction::AssistedFillAllowed,
+            can_auto_fill: true,
+            can_submit_with_approval: true,
+            requires_human_handoff: false,
+            reason: "verified".into(),
+            policy_version: "1.0.0".into(),
+        };
+        let json = serde_json::to_string(&decision).expect("serialize");
+        let back: PolicyDecision = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, decision);
+        assert_eq!(back.action.as_str(), "assisted_fill_allowed");
+    }
+}
