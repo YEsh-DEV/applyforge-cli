@@ -1540,4 +1540,38 @@ mod tests {
         assert!(rep.passed, "{:?}", rep.issues);
         assert!(rep.pdf_readable);
     }
+
+    #[test]
+    fn escapes_latex_symbols_sorts_dates_and_rejects_placeholders() {
+        let escaped = latex_escape("AI & ML 50% $100 #1 a_b {x} 2025–2026 · foo");
+        assert_eq!(
+            escaped,
+            r"AI \& ML 50\% \$100 \#1 a\_b \{x\} 2025--2026 $\cdot$ foo"
+        );
+        assert!(date_sort_key("Aug 2026 - Present") > date_sort_key("Jan 2026 - Jul 2026"));
+        assert!(date_sort_key("May 2026 - Jul 2026") > date_sort_key("Jan 2026 - Mar 2026"));
+
+        let fb = FactBankDocument::default();
+        let bad_bundle = TailoredDocumentBundle {
+            resume_markdown: "# Resume\n- Worked at [Company] TODO".into(),
+            cover_letter_text: "Dear Hiring Team,\nApplying for [Role].\nSincerely,\nCand".into(),
+            bullets: vec![],
+            metadata: DocumentBuildMetadata {
+                fact_ids_used: vec![],
+                claim_refs_used: vec![],
+                template_name: "classic".into(),
+                resume_sha256: String::new(),
+                cover_letter_sha256: String::new(),
+                provider: "test".into(),
+                model: String::new(),
+            },
+        };
+        let rep = verify_application_package(&bad_bundle, &fb, None, None, None);
+        assert!(!rep.passed);
+        assert!(
+            rep.issues
+                .iter()
+                .any(|i| i.message.contains("Unresolved template placeholder"))
+        );
+    }
 }
