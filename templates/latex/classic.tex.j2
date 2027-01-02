@@ -1,94 +1,194 @@
-\documentclass[11pt,a4paper]{article}
-\usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
-\usepackage{helvet}
-\renewcommand{\familydefault}{\sfdefault}
-\usepackage[margin=0.75in]{geometry}
-\usepackage{enumitem}
+\documentclass[letterpaper,10pt]{article}
+
+\ifdefined\pdfgentounicode
+  \usepackage[T1]{fontenc}
+  \input{glyphtounicode}
+  \pdfgentounicode=1
+\fi
+\usepackage{latexsym}
+\usepackage[empty]{fullpage}
 \usepackage{titlesec}
-\usepackage{hyperref}
-\usepackage{xcolor}
+\usepackage[usenames,dvipsnames]{color}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+\usepackage[english]{babel}
+\usepackage{geometry}
 
-\pagestyle{empty}
-\setlength{\parindent}{0pt}
-\clubpenalty=10000
-\widowpenalty=10000
-\displaywidowpenalty=10000
+% Overleaf reference margins and layout
+\geometry{top=0.5in, bottom=0.5in, left=0.5in, right=0.5in}
 
-\titleformat{\section}{\large\bfseries\uppercase}{}{0em}{}[\titlerule]
-\titlespacing{\section}{0pt}{12pt}{6pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot{}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+\setlength{\footskip}{6pt}
+
+\urlstyle{same}
+\raggedbottom
+\raggedright
+\setlength{\tabcolsep}{0pt}
+
+%---------- SECTION FORMAT ----------
+\titleformat{\section}
+  {\vspace{-0pt}\scshape\raggedright\large\bfseries}
+  {}
+  {0em}
+  {}
+  [\vspace{-0pt}\hrule height 1.0pt]
+
+\titlespacing*{\section}
+  {0pt}
+  {8pt}
+  {5pt}
+
+%---------- RESUME MACROS ----------
+\newcommand{\resumeItem}[1]{
+  \item\small{#1}
+}
+
+\newcommand{\resumeSubheading}[4]{
+  \item[]
+  \begin{tabular*}{0.98\textwidth}[t]{l@{\extracolsep{\fill}}r}
+    \textbf{#1} & #2 \\
+    \textit{\small#3} & \textit{\small#4} \\
+  \end{tabular*}
+  \vspace{-2pt}
+}
+
+\newcommand{\resumeProject}[4]{
+  \item[]
+  \begin{tabular*}{0.98\textwidth}[t]{l@{\extracolsep{\fill}}r}
+    \textbf{#1} {\small $|$ \emph{#2}} & \small #4 \\
+  \end{tabular*}
+  \vspace{-2pt}
+}
+
+\newcommand{\resumeSubHeadingListStart}{
+  \begin{itemize}[
+    leftmargin=0pt,
+    label={},
+    itemsep=3pt,
+    topsep=0pt,
+    parsep=0pt
+  ]
+}
+
+\newcommand{\resumeSubHeadingListEnd}{
+  \end{itemize}
+}
+
+\newcommand{\resumeItemListStart}{
+  \begin{itemize}[
+    leftmargin=0.16in,
+    label={$\bullet$},
+    itemsep=2pt,
+    topsep=1pt,
+    parsep=0pt,
+    partopsep=0pt
+  ]
+}
+
+\newcommand{\resumeItemListEnd}{
+  \end{itemize}
+}
 
 \begin{document}
 
-% Header
+%---------- HEADING ----------
 \begin{center}
-    {\LARGE\bfseries \VAR{name}}\\[4pt]
-    \VAR{email}
-    \BLOCK{if phone} $\cdot$ \VAR{phone}\BLOCK{endif}
-    \BLOCK{if location} $\cdot$ \VAR{location}\BLOCK{endif}
-    \BLOCK{if linkedin_url} $\cdot$ \href{\VAR{linkedin_url}}{\VAR{linkedin_url}}\BLOCK{endif}
+  {\LARGE \scshape \VAR{name}}\\[3pt]
+  \small
+  \href{mailto:\VAR{email}}{\VAR{email}}
+  \BLOCK{if phone} $|$ \VAR{phone}\BLOCK{endif}
+  \BLOCK{if portfolio_url} $|$ \href{\VAR{portfolio_url}}{Portfolio}\BLOCK{endif}
+  \BLOCK{if linkedin_url} $|$ \href{\VAR{linkedin_url}}{LinkedIn}\BLOCK{endif}
+  \BLOCK{if github_url} $|$ \href{\VAR{github_url}}{GitHub}\BLOCK{endif}
+  \BLOCK{if leetcode_url} $|$ \href{\VAR{leetcode_url}}{LeetCode}\BLOCK{endif}
+  \BLOCK{if not portfolio_url and not linkedin_url and not github_url and location} $|$ \VAR{location}\BLOCK{endif}
 \end{center}
 
-% Summary
-\BLOCK{if summary}
-\section{Summary}
-\VAR{summary}
-\BLOCK{endif}
-
-% Education
+%---------- EDUCATION ----------
 \BLOCK{if education}
 \section{Education}
+  \resumeSubHeadingListStart
 \BLOCK{for entry in education}
-\textbf{\VAR{entry.institution}}\BLOCK{if entry.location} \hfill \VAR{entry.location}\BLOCK{endif}\\
-\VAR{entry.degree}\BLOCK{if entry.dates} \hfill \textit{\VAR{entry.dates}}\BLOCK{endif}
-\BLOCK{if not loop.last}\\[6pt]\BLOCK{endif}
+    \resumeSubheading
+      {\VAR{entry.institution}}{\VAR{entry.location}}
+      {\VAR{entry.degree}}{\VAR{entry.dates}}
 \BLOCK{endfor}
+  \resumeSubHeadingListEnd
 \BLOCK{endif}
 
-% Skills
-\BLOCK{if skills}
-\section{Skills}
-\BLOCK{for group in skills}
-\textbf{\VAR{group.category}}: \VAR{group.entries}\BLOCK{if not loop.last}\\[2pt]\BLOCK{endif}
-\BLOCK{endfor}
-\BLOCK{endif}
-
-% Experience
+%---------- EXPERIENCE ----------
 \BLOCK{if experience}
 \section{Experience}
+\resumeSubHeadingListStart
 \BLOCK{for comp in experience}
 \BLOCK{for role in comp.roles}
-\textbf{\VAR{comp.company}}\BLOCK{if comp.location} \hfill \VAR{comp.location}\BLOCK{endif}\\
-\textit{\VAR{role.title}}\BLOCK{if role.dates} \hfill \textit{\VAR{role.dates}}\BLOCK{endif}
-\begin{itemize}[leftmargin=1.5em,topsep=0pt,itemsep=1pt]
+  \resumeSubheading
+    {\BLOCK{if comp.company}\VAR{comp.company}\BLOCK{else}\VAR{role.title}\BLOCK{endif}}{\VAR{role.dates}}
+    {\VAR{role.title}}{\VAR{comp.location}}
+    \resumeItemListStart
 \BLOCK{for bullet in role.bullets}
-    \item \VAR{bullet}
+      \resumeItem{\VAR{bullet}}
 \BLOCK{endfor}
-\end{itemize}
+    \resumeItemListEnd
 \BLOCK{endfor}
-\BLOCK{if not loop.last}\vspace{4pt}\BLOCK{endif}
 \BLOCK{endfor}
+\resumeSubHeadingListEnd
 \BLOCK{endif}
 
-% Projects
+%---------- PROJECTS ----------
 \BLOCK{if projects}
 \section{Projects}
+\resumeSubHeadingListStart
 \BLOCK{for proj in projects}
-\BLOCK{if proj.name}\textbf{\VAR{proj.name}}\\\BLOCK{endif}
-\begin{itemize}[leftmargin=1.5em,topsep=0pt,itemsep=1pt]
+  \resumeSubheading
+    {\VAR{proj.name}}{\VAR{proj.dates}}
+    {}{}
+  \resumeItemListStart
 \BLOCK{for bullet in proj.bullets}
-    \item \VAR{bullet}
+    \resumeItem{\VAR{bullet}}
 \BLOCK{endfor}
-\end{itemize}
+  \resumeItemListEnd
 \BLOCK{endfor}
+\resumeSubHeadingListEnd
 \BLOCK{endif}
 
-% Certifications
-\BLOCK{if certifications}
-\section{Certifications}
-\BLOCK{for entry in certifications}
-\VAR{entry.text}\BLOCK{if not loop.last}\\[2pt]\BLOCK{endif}
+%---------- TECHNICAL SKILLS ----------
+\BLOCK{if skills}
+\section{Technical Skills}
+\begin{itemize}[
+    leftmargin=0pt,
+    label={},
+    itemsep=2pt,
+    topsep=1pt,
+    parsep=0pt
+]
+  \small{\item{
+\BLOCK{for group in skills}
+    \textbf{\VAR{group.category}}{: \VAR{group.entries}}\BLOCK{if not loop.last} \\\BLOCK{endif}
 \BLOCK{endfor}
+  }}
+\end{itemize}
+\BLOCK{endif}
+
+%---------- ACHIEVEMENTS ----------
+\BLOCK{if certifications}
+\section{Achievements}
+\begin{itemize}[
+  leftmargin=0.16in,
+  label={$\bullet$},
+  itemsep=2pt,
+  topsep=1pt,
+  parsep=0pt
+]
+\BLOCK{for entry in certifications}
+  \resumeItem{\VAR{entry.text}}
+\BLOCK{endfor}
+\end{itemize}
 \BLOCK{endif}
 
 \end{document}

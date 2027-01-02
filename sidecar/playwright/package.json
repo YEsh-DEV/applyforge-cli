@@ -1,0 +1,10 @@
+{
+  "name": "applyforge-playwright-sidecar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Constrained Node.js Playwright STDIO sidecar for ApplyForge (no stealth flags, never clicks Submit)",
+  "dependencies": {
+    "playwright": "^1.49.0"
+  }
+}

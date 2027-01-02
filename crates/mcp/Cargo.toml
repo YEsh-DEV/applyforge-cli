@@ -1,0 +1,27 @@
+[package]
+name = "applyforge-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "applyforge-mcp"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+applyforge-browser-client = { path = "../browser-client" }
+applyforge-documents = { path = "../documents" }
+applyforge-domain = { path = "../domain" }
+applyforge-intelligence = { path = "../intelligence" }
+applyforge-llm = { path = "../llm" }
+applyforge-policy = { path = "../policy" }
+applyforge-profile = { path = "../profile" }
+applyforge-sources = { path = "../sources" }
+applyforge-store = { path = "../store" }
+applyforge-workflow = { path = "../workflow" }
+serde.workspace = true
+serde_json.workspace = true
