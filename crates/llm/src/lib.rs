@@ -90,40 +90,44 @@ pub struct ProviderCandidate {
 }
 
 #[must_use]
-pub fn resolve_providers_from_env() -> Vec<ProviderCandidate> {
+pub fn resolve_providers_from_lookup<F>(lookup: F) -> Vec<ProviderCandidate>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let non_empty = |key: &str| {
+        lookup(key)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
     let mut out = Vec::new();
-    if let Ok(key) = std::env::var("NVIDIA_API_KEY")
-        && !key.trim().is_empty()
-    {
-        let model = std::env::var("NVIDIA_MODEL")
-            .ok()
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_else(|| "qwen/qwen4-35b-a3b".to_owned());
+    if let Some(api_key) = non_empty("NVIDIA_API_KEY") {
+        let model = non_empty("NVIDIA_MODEL").unwrap_or_else(|| "qwen/qwen4-35b-a3b".to_owned());
         out.push(ProviderCandidate {
             provider: "nvidia".to_owned(),
             model,
-            api_key: key.trim().to_owned(),
+            api_key,
         });
     }
-    if let Ok(key) = std::env::var("GEMINI_API_KEY")
-        && !key.trim().is_empty()
-    {
+    if let Some(api_key) = non_empty("GEMINI_API_KEY") {
         out.push(ProviderCandidate {
             provider: "google".to_owned(),
             model: "gemini-2.5-flash".to_owned(),
-            api_key: key.trim().to_owned(),
+            api_key,
         });
     }
-    if let Ok(key) = std::env::var("OPENAI_API_KEY")
-        && !key.trim().is_empty()
-    {
+    if let Some(api_key) = non_empty("OPENAI_API_KEY") {
         out.push(ProviderCandidate {
             provider: "openai".to_owned(),
             model: "gpt-4o-mini".to_owned(),
-            api_key: key.trim().to_owned(),
+            api_key,
         });
     }
     out
+}
+
+#[must_use]
+pub fn resolve_providers_from_env() -> Vec<ProviderCandidate> {
+    resolve_providers_from_lookup(|key| std::env::var(key).ok())
 }
 
 pub fn generate_with_sanitized_fallback(
@@ -249,5 +253,21 @@ mod tests {
         )
         .expect_err("must block without consent");
         assert!(matches!(err, LlmError::RemoteDisabled));
+    }
+
+    #[test]
+    fn resolves_provider_priority_and_nvidia_model_override() {
+        let providers = resolve_providers_from_lookup(|k| match k {
+            "NVIDIA_API_KEY" => Some("  nvapi-fake-test-key  ".into()),
+            "NVIDIA_MODEL" => Some("meta/llama-3.1-70b-instruct".into()),
+            "GEMINI_API_KEY" => Some("gemini-fake-test-key".into()),
+            "OPENAI_API_KEY" => Some("   ".into()),
+            _ => None,
+        });
+        assert_eq!(providers.len(), 2);
+        assert_eq!(providers[0].provider, "nvidia");
+        assert_eq!(providers[0].model, "meta/llama-3.1-70b-instruct");
+        assert_eq!(providers[1].provider, "google");
+        assert_eq!(providers[1].model, "gemini-2.5-flash");
     }
 }
