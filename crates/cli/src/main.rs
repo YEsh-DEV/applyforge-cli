@@ -856,3 +856,58 @@ fn main() -> Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_core_cli_subcommands_and_masks_keys() {
+        assert_eq!(mask_key(""), "not set");
+        assert_eq!(mask_key("short"), "***set***");
+        assert_eq!(mask_key("nvapi-1234567890abcd"), "nvap...abcd");
+
+        let parsed_history =
+            Cli::try_parse_from(["applyforge", "history", "--json", "--limit", "5"]).expect("hist");
+        assert!(matches!(
+            parsed_history.command,
+            Commands::History(HistoryArgs {
+                json: true,
+                limit: 5,
+                ..
+            })
+        ));
+
+        let parsed_liveness = Cli::try_parse_from([
+            "applyforge",
+            "check-liveness",
+            "--status",
+            "ANALYZED",
+            "--json",
+        ])
+        .expect("liveness");
+        assert!(matches!(
+            parsed_liveness.command,
+            Commands::CheckLiveness(CheckLivenessArgs { json: true, .. })
+        ));
+
+        let parsed_apply = Cli::try_parse_from([
+            "applyforge",
+            "apply",
+            "https://boards.greenhouse.io/acme/jobs/1",
+            "--prefill-only",
+            "--site-terms-verified",
+        ])
+        .expect("apply");
+        assert!(matches!(
+            parsed_apply.command,
+            Commands::Apply(ApplyArgs {
+                prefill_only: true,
+                site_terms_verified: true,
+                ..
+            })
+        ));
+
+        assert!(Cli::try_parse_from(["applyforge", "search"]).is_err());
+    }
+}
